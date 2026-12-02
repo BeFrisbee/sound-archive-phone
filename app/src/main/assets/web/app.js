@@ -34,6 +34,7 @@ const P = {
   album: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
   star: '<path d="M11.5 2.9a.55.55 0 0 1 1 0l2.3 4.6a2 2 0 0 0 1.5 1.1l5.1.8a.55.55 0 0 1 .3.95l-3.7 3.6a2 2 0 0 0-.6 1.8l.9 5.1a.55.55 0 0 1-.8.6l-4.6-2.4a2 2 0 0 0-1.8 0l-4.6 2.4a.55.55 0 0 1-.8-.6l.9-5.1a2 2 0 0 0-.6-1.8L1.8 10.4a.55.55 0 0 1 .3-.95l5.1-.8a2 2 0 0 0 1.5-1.1z"/>',
   check: '<path d="m5 12 5 5L20 7"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
 };
 const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24">${P[n]}</svg>`;
 const FILL = new Set(['play', 'pause', 'next', 'prev']);
@@ -153,12 +154,14 @@ const here = () => stacks[tab][stacks[tab].length - 1];
 function go(view){ here().y = scrollY; stacks[tab].push(view); render(); scrollTo(0, 0); }
 function goTab(t){
   if (npOpen) closeNp();
+  closeLy();
   if (t === tab){ if (stacks[t].length > 1){ stacks[t].length = 1; render(); } scrollTo({top: 0, behavior: 'smooth'}); return; }
   here().y = scrollY; tab = t; render(); scrollTo(0, here().y || 0);
 }
 function back(){
   if (!$('#sheet').hidden){ closeSheet(); return true; }
   if (npOpen){ closeNp(); return true; }
+  if (lyOpen){ closeLy(); return true; }
   if (stacks[tab].length > 1){ stacks[tab].pop(); render(); scrollTo(0, here().y || 0); return true; }
   if (tab !== 'home'){ goTab('home'); return true; }
   return false;
@@ -449,7 +452,7 @@ VIEWS.set = () => {
     if (!I.notif) h += `<button class="r" data-act="notifPerm"><p><b>알림 허용</b><span>화면이 꺼져도 재생을 조절하는 알림에 필요해요</span></p><em>허용</em></button>`;
     h += `</div>`;
   }
-  h += `<div class="h">화면</div><div class="card"><button class="r" data-act="fontPick"><p><b>글꼴</b><span style="font-family:${FONTS.find(f => f[0] === fontNow())[2]}">${FONTS.find(f => f[0] === fontNow())[1]} · 가나다 ABC あいう</span></p><em>›</em></button></div>`;
+  h += `<div class="h">화면</div><div class="card"><button class="r" data-act="ambToggle"><p><b>앰비언트</b><span>재생 중인 앨범 커버 색이 배경에 은은하게 번져요</span></p><span class="tg${pref('ambient', true) ? ' on' : ''}"></span></button><button class="r" data-act="fontPick"><p><b>글꼴</b><span style="font-family:${FONTS.find(f => f[0] === fontNow())[2]}">${FONTS.find(f => f[0] === fontNow())[1]} · 가나다 ABC あいう</span></p><em>›</em></button></div>`;
   h += `<div class="h">앱</div><div class="card"><button class="r" data-act="update"><p><b>${upd ? `새 버전 ${upd.number} 설치` : '업데이트 확인'}</b><span>${updBusy || `지금 버전 ${I.version}`}</span></p><em>›</em></button></div>`;
   return h + '</div>';
 };
@@ -484,7 +487,7 @@ function conflictSheet(){
 }
 
 /* ---------- the player ---------- */
-let lastState = null, stateAt = 0, npOpen = false, npLyr = null, npLyrK = null, lyMode = pref('lyMode', false), dataOk = false;
+let lastState = null, stateAt = 0, npOpen = false, npLyr = null, npLyrK = null, dataOk = false;
 const nowKey = () => lastState?.item?.k || null;
 const itemOf = t => ({k: t.k, t: t.t, ar: t.ar || '', al: t.a.l ? '' : t.a.t, ak: t.a.k, cv: t.a.cv || '', d: t.dur || 0});
 function queueNow(){ try{ return SA ? JSON.parse(SA.queue()) : {items: [], pos: -1}; }catch{ return {items: [], pos: -1}; } }
@@ -521,6 +524,8 @@ window.SA_state = s => {
   const prevK = nowKey(), prevQv = lastState?.qv;
   lastState = s; stateAt = performance.now();
   paintMini(); if (npOpen) paintNp(prevK !== nowKey());
+  if (lyOpen && prevK !== nowKey()) openLy();
+  paintAmbient();
   if (prevK !== nowKey() && here().v === 'home' && !npOpen && lib){ const y = scrollY; render(); scrollTo(0, y); }
   else if (prevK !== nowKey()){ document.querySelectorAll('#view [data-play]').forEach(e => e.classList.toggle('now', e.dataset.play === nowKey())); }
   if (s.counted && s.counted !== countedSeen){ countedSeen = s.counted; if (lib){ applyOp({t: 'play', k: s.counted, day: dayKey()}); } }
@@ -544,7 +549,8 @@ function tickUi(){
   if (lastState?.item){
     const p = posNow(), d = (lastState.dur || 0) / 1000;
     $('#mini-ln i').style.width = d ? Math.min(100, p / d * 100) + '%' : '0';
-    if (npOpen && !seekDrag){ const f = d ? Math.min(1, p / d) : 0; const fl = $('#np .fl'), kn = $('#np .kn'); if (fl){ fl.style.width = f * 100 + '%'; kn.style.left = f * 100 + '%'; $('#np .tm').innerHTML = `<span>${fmt(p)}</span><span>${fmt(d)}</span>`; } lySync(); }
+    if (npOpen && !seekDrag){ const f = d ? Math.min(1, p / d) : 0, fl = $('#np .fl'); if (fl){ fl.style.width = f * 100 + '%'; $('#np-at').textContent = fmt(p); $('#np-dur').textContent = fmt(d); } }
+    if (lyOpen) lySync();
   }
   requestAnimationFrame(tickUi);
 }
@@ -552,33 +558,77 @@ requestAnimationFrame(tickUi);
 $('#mini-pp').onclick = e => { e.stopPropagation(); if (!lastState?.item) return; if (!lastState.playing && !local.has(nowKey())) okToStream([{k: nowKey()}]).then(ok => ok && SA?.cmd('toggle')); else SA?.cmd('toggle'); };
 $('#mini').onclick = () => openNp();
 
-/* full screen */
-function openNp(){ if (!lastState?.item) return; npOpen = true; $('#app').classList.add('np-open'); paintNp(true); $('#np').classList.add('open'); $('#np').setAttribute('aria-hidden', 'false'); paintTabs(); }
+/* full screen (Poweramp layout): big cover, title, small icon row, the progress bar low on the screen */
+function openNp(){ if (!lastState?.item) return; closeLy(true); npOpen = true; $('#app').classList.add('np-open'); paintNp(true); $('#np').classList.add('open'); $('#np').setAttribute('aria-hidden', 'false'); paintTabs(); }
 function closeNp(){ npOpen = false; $('#app').classList.remove('np-open'); $('#np').classList.remove('open'); $('#np').setAttribute('aria-hidden', 'true'); paintTabs(); }
+const extOf = k => ((/\.([^.]+)$/.exec(k || '') || [])[1] || '').toLowerCase();
 function paintNp(full){
   const s = lastState, it = s?.item; if (!it){ closeNp(); return; }
   const a = albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv}, onPhone = local.has(it.k);
   const rep = s.repeat || 'all';
-  if (full || !$('#np .bar')){
-    $('#np').innerHTML = `<div class="amb" style="background-image:url('${coverUrl(a)}')"></div>
-      <div class="bar"><button class="ib" data-act="closeNp" aria-label="닫기">${ic('down')}</button><button class="t one" data-act="npAlbum">${esc(it.al || '')}</button><button class="ib" data-act="npMenu" aria-label="메뉴">${ic('more')}</button></div>
-      <div class="stage" id="np-stage">${lyMode ? '<div class="ly" id="ly"></div>' : cvHtml(a)}</div>${lyMode ? '<div class="lytools" id="ly-tools"></div>' : ''}
+  if (full || !$('#np .stage')){
+    $('#np').innerHTML = `<div class="stage" id="np-stage">${cvHtml(a)}</div>
       <h2 class="one" id="np-t"></h2><div class="sub one" id="np-s"></div>
-      <div class="rate" id="np-rate"></div>
-      <div class="seek" id="seek"><div class="tr2"></div><div class="fl"></div><div class="kn"></div></div><div class="tm"></div>
-      <div class="ctl"><button class="side" data-act="shuffle" aria-label="셔플">${ic('shuffle')}</button><button data-act="prev" aria-label="이전 곡">${icf('prev')}</button><button class="pp" data-act="toggle" aria-label="재생"></button><button data-act="next" aria-label="다음 곡">${icf('next')}</button><button class="side rep" data-act="repeat" aria-label="반복">${ic('repeat')}<i></i></button></div>
-      <div class="err" id="np-err"></div>
-      <div class="foot"><button class="ib${lyMode ? ' on' : ''}" data-act="lyrics" aria-label="가사">${ic('lyrics')}</button><span class="src" id="np-src"></span><button class="ib" data-act="queue" aria-label="큐">${ic('queue')}</button></div>`;
-    if (lyMode) loadLyrics(it.k);
+      <div class="icons"><span><button data-act="lyrics" aria-label="가사">${ic('lyrics')}</button><button data-act="queue" aria-label="큐">${ic('queue')}</button></span>
+        <span><button data-act="repeat" class="rep" aria-label="반복">${ic('repeat')}<i></i></button><button data-act="shuffle" aria-label="셔플">${ic('shuffle')}</button></span></div>
+      <div class="lower"><div class="err" id="np-err"></div>
+        <div class="seek" id="seek"><div class="tr2"><div class="fl"></div></div><button class="pill" data-act="toggle"><span id="np-at">0:00</span><b class="pp"></b><span id="np-dur">0:00</span></button></div>
+        <div class="src" id="np-src"></div></div>`;
   }
   $('#np-t').textContent = it.t; $('#np-s').textContent = [it.ar, it.al].filter(Boolean).join(' - ');
-  $('#np-rate').innerHTML = isEx(it.k) ? '' : starHtml(rating(it.k), 's-big', 't:' + it.k);
   setIcon($('#np .pp'), s.playing || s.buffering ? 'pause' : 'play');
   $('#np [data-act=shuffle]').classList.toggle('on', !!s.shuffle);
   const rb = $('#np [data-act=repeat]'); rb.classList.toggle('on', rep !== 'off'); rb.querySelector('i').textContent = rep === 'one' ? '1' : '';
-  $('#np-src').innerHTML = s.buffering ? '불러오는 중…' : onPhone ? ic('phone') + '폰에 있는 곡' : ic('cloud') + 'PC에서 스트리밍';
+  const ext = extOf(it.k).toUpperCase();
+  $('#np-src').innerHTML = s.buffering ? '불러오는 중…' : (onPhone ? ic('phone') + '폰에 있는 곡' : ic('cloud') + 'PC에서 스트리밍') + (ext ? ' · ' + ext : '');
   $('#np-err').textContent = s.err || '';
 }
+// the cover: a tap opens the song menu, a sideways swipe goes to the next / previous song
+let cvSwipe = null;
+$('#np').addEventListener('pointerdown', e => { const c = e.target.closest('#np-stage .cv'); if (!c) return; cvSwipe = {x: e.clientX, y: e.clientY, c, moved: false}; });
+$('#np').addEventListener('pointermove', e => { if (!cvSwipe) return; const dx = e.clientX - cvSwipe.x;
+  if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.clientY - cvSwipe.y)){ cvSwipe.moved = true; cvSwipe.c.style.transform = `translateX(${dx}px) rotate(${dx / 40}deg)`; cvSwipe.c.style.opacity = String(1 - Math.min(.6, Math.abs(dx) / 400)); } });
+['pointerup', 'pointercancel'].forEach(t => $('#np').addEventListener(t, e => {
+  if (!cvSwipe) return; const {c, x, moved} = cvSwipe, dx = e.clientX - x; cvSwipe = null;
+  if (!moved){ if (t === 'pointerup') npMenu(); return; }
+  if (Math.abs(dx) > 80){ c.animate([{transform: c.style.transform, opacity: c.style.opacity}, {transform: `translateX(${dx > 0 ? 120 : -120}%)`, opacity: 0}], {duration: 180, easing: 'ease-in', fill: 'forwards'}); SA?.cmd(dx < 0 ? 'next' : 'prev'); }
+  else { c.animate([{transform: c.style.transform}, {transform: 'none'}], {duration: 200, easing: 'ease-out'}); c.style.transform = ''; c.style.opacity = ''; }
+}));
+// the song menu (Poweramp's long card): stars live here
+function npMenu(k = nowKey()){
+  const t = tracks.get(k), it = lastState?.item; if (!it) return;
+  const a = t?.a || albumsByKey.get(it.ak), has = local.has(k), dur = t?.dur || it.d;
+  openSheet(`<div class="menu"><div class="mh">${cvHtml(a)}<div><b>${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' - '))}</span><small>${ic('note')}${fmt(dur)} | ${esc(extOf(k))}</small>${isEx(k) ? '' : starHtml(rating(k), 's-mid', 't:' + k)}</div></div>
+    <div class="mg"><button data-m="list">${ic('plus')}재생목록</button><button data-m="${has ? 'del' : 'get'}">${ic(has ? 'trash' : 'save')}${has ? '폰에서 지우기' : '폰에 받기'}</button>
+    <button data-m="lyrics">${ic('lyrics')}가사</button><button data-m="queue">${ic('queue')}큐</button>
+    <button data-m="info">${ic('info')}곡 정보</button><button data-m="artist">${ic('search')}아티스트</button>
+    <button data-m="album">${ic('album')}앨범</button><button data-m="folder">${ic('folder')}폴더</button></div></div>`, 'card');
+  $('#sheet').onclick = e => { const b = e.target.closest('[data-m]'); if (!b) return; const m = b.dataset.m; closeSheet();
+    if (m === 'list') listPick([k]); else if (m === 'get') download([k], it.t); else if (m === 'del') removeLocal([k]);
+    else if (m === 'lyrics') openLy(); else if (m === 'queue') queueSheet(); else if (m === 'info') infoSheet(k);
+    else if (m === 'artist'){ closeNp(); go({v: 'search', q: it.ar || ''}); }
+    else if (m === 'album' && a){ closeNp(); go({v: 'album', k: a.k}); }
+    else if (m === 'folder' && a){ closeNp(); const p = a.l ? a.path : a.path.slice(0, -1); if (tab !== 'lib') goTab('lib'); go(p.length ? {v: 'folder', path: p} : {v: 'lib'}); } };
+}
+function infoSheet(k){
+  const t = tracks.get(k), it = lastState?.item?.k === k ? lastState.item : t && itemOf(t);
+  openSheet(`<h3>곡 정보</h3><div class="txt" style="line-height:1.9">제목 · ${esc(it?.t)}<br>아티스트 · ${esc(it?.ar || '-')}<br>앨범 · ${esc(it?.al || '-')}<br>길이 · ${fmt(t?.dur || it?.d)}<br>형식 · ${esc(extOf(k).toUpperCase())}<br>별점 · ${rating(k) || '없음'}<br>들은 횟수 · ${lib?.total[k] || 0}회<br>위치 · ${esc(k)}<br>${local.has(k) ? '폰에 있어요 (Music 폴더)' : 'PC에서 스트리밍해요'}</div>`);
+}
+
+/* lyrics: their own screen, with the mini player below */
+let lyOpen = false;
+function openLy(){
+  const it = lastState?.item; if (!it) return;
+  closeNp(); lyOpen = true; $('#app').classList.add('ly-open');
+  const a = albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv};
+  $('#lyv').innerHTML = `<div class="lh">${cvHtml(a)}<div><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' - '))}</span><small>${fmt(it.d)} | ${esc(extOf(it.k))}</small></div><button class="ib" data-act="lyMenu" aria-label="메뉴">${ic('more')}</button></div>
+    <div class="ly" id="ly"></div><div class="lytools" id="ly-tools"></div>`;
+  $('#lyv').hidden = false; npLyrK = null; loadLyrics(it.k);
+}
+function closeLy(quiet){ if (!lyOpen) return; lyOpen = false; $('#app').classList.remove('ly-open'); $('#lyv').hidden = true; $('#lyv').innerHTML = ''; }
+$('#lyv').addEventListener('click', e => {
+  const p = e.target.closest('#ly p[data-n]'); if (p && npLyr?.lines){ SA?.cmd('seek', String(Math.round((npLyr.lines[+p.dataset.n].t + (npLyr.off || 0)) * 1000))); lyHold = 0; if (!lastState.playing) SA?.cmd('play'); }
+});
 // lyrics: synced lines follow the song; a tap on a line jumps there
 async function loadLyrics(k){
   const box = $('#ly'); if (!box) return;
@@ -619,15 +669,13 @@ function lySync(force){
   box.scrollTo({top: el.offsetTop - box.clientHeight * .4 + el.offsetHeight / 2, behavior: force ? 'auto' : 'smooth'});
 }
 document.addEventListener('touchstart', e => { if (e.target.closest('#ly')) lyHold = Date.now() + 3500; }, {passive: true});
-$('#np').addEventListener('click', e => {
-  const p = e.target.closest('#ly p[data-n]'); if (p && npLyr?.lines){ SA?.cmd('seek', String(Math.round((npLyr.lines[+p.dataset.n].t + (npLyr.off || 0)) * 1000))); lyHold = 0; if (!lastState.playing) SA?.cmd('play'); return; }
-});
 // seeking: drag along the bar
 let seekDrag = null;
 $('#np').addEventListener('pointerdown', e => {
   const s = e.target.closest('#seek'); if (!s || !lastState?.dur) return;
   s.setPointerCapture(e.pointerId); seekDrag = {s, f: 0};
-  const at = ev => { const r = s.getBoundingClientRect(), f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); seekDrag.f = f; $('#np .fl').style.width = f * 100 + '%'; $('#np .kn').style.left = f * 100 + '%'; $('#np .tm').firstElementChild.textContent = fmt(f * lastState.dur / 1000); };
+  if (e.target.closest('.pill')){ seekDrag = null; return; }
+  const at = ev => { const r = s.getBoundingClientRect(), f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); seekDrag.f = f; $('#np .fl').style.width = f * 100 + '%'; $('#np-at').textContent = fmt(f * lastState.dur / 1000); };
   at(e);
   const mv = ev => at(ev), up = () => { s.removeEventListener('pointermove', mv); s.removeEventListener('pointerup', up); s.removeEventListener('pointercancel', up);
     const ms = Math.round(seekDrag.f * lastState.dur); SA?.cmd('seek', String(ms)); lastState.at = ms; stateAt = performance.now(); seekDrag = null; };
@@ -635,7 +683,7 @@ $('#np').addEventListener('pointerdown', e => {
 });
 
 /* ---------- sheets (menus at the bottom) ---------- */
-function openSheet(html){ $('#sheet').innerHTML = '<div class="grab"></div>' + html; $('#sheet').hidden = $('#sheet-bg').hidden = false; $('#sheet').onclick = null; }
+function openSheet(html, kind){ $('#sheet').className = kind || ''; $('#sheet').innerHTML = (kind ? '' : '<div class="grab"></div>') + html; $('#sheet').hidden = $('#sheet-bg').hidden = false; $('#sheet').onclick = null; }
 function closeSheet(){ $('#sheet').hidden = $('#sheet-bg').hidden = true; $('#sheet').innerHTML = ''; }
 $('#sheet-bg').onclick = closeSheet;
 function trackSheet(k){
@@ -731,15 +779,17 @@ const ACTS = {
   closeSheet: () => closeSheet(),
   closeNp: () => closeNp(),
   npAlbum: () => { const it = lastState?.item; if (it && albumsByKey.get(it.ak)){ closeNp(); go({v: 'album', k: it.ak}); } },
-  npMenu: () => { const k = nowKey(); if (k && tracks.get(k)) trackSheet(k); },
+  npMenu: () => npMenu(),
   toggle: () => { if (!lastState.playing && !local.has(nowKey())) okToStream([{k: nowKey()}]).then(ok => ok && SA?.cmd('toggle')); else SA?.cmd('toggle'); },
   prev: () => SA?.cmd('prev'), next: () => SA?.cmd('next'),
   shuffle: () => { const on = !lastState?.shuffle; SA?.cmd('shuffle', on ? '1' : '0'); npHint(on ? '셔플 켬' : '셔플 끔'); },
   repeat: () => { const r = lastState?.repeat || 'all', n = {all: 'one', one: 'off', off: 'all'}[r]; SA?.cmd('repeat', n); npHint({all: '큐 전체 반복', one: '한 곡 반복', off: '반복 안 함'}[n]); },
   fontPick: () => fontSheet(),
+  ambToggle: () => { setPref('ambient', !pref('ambient', true)); ambKey = null; paintAmbient(); render(); },
   lyrSearch: () => lyrSearchSheet(),
   lyrMinus: () => nudgeLyr(-.5), lyrPlus: () => nudgeLyr(.5), lyrZero: () => nudgeLyr(null),
-  lyrics: () => { lyMode = !lyMode; setPref('lyMode', lyMode); paintNp(true); },
+  lyrics: () => openLy(),
+  lyMenu: () => npMenu(),
   editPc: () => { setForm = true; setMsg = ''; render(); },
   cancelPc: () => { setForm = false; render(); },
   savePc: async () => { const host = $('#f-host').value.trim(), code = $('#f-code').value.replace(/\s/g, '');
@@ -841,14 +891,61 @@ async function lsClick(e){
 function keepInputs(){ const t = $('#ls-t'), a = $('#ls-a'); if (t){ ls.title = t.value; ls.artist = a.value; } }
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.id === 'ls-t' || e.target.id === 'ls-a')){ keepInputs(); lsRun(); } });
 
+/* ---------- ambient: the playing cover's colours glow behind everything, like the PC's ambient theme ---------- */
+const palCache = new Map();
+function rgb2hsl(r, g, b){ r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; let h = 0, s = 0;
+  if (mx !== mn){ const d = mx - mn; s = l > .5 ? d / (2 - mx - mn) : d / (mx + mn); h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; }
+  return [h, s, l]; }
+function paletteOf(img){
+  try{
+    const c = document.createElement('canvas'); c.width = c.height = 28; const x = c.getContext('2d', {willReadFrequently: true});
+    x.drawImage(img, 0, 0, 28, 28); const d = x.getImageData(0, 0, 28, 28).data;
+    const bins = Array.from({length: 18}, () => ({w: 0, r: 0, g: 0, b: 0})); let ar = 0, ag = 0, ab = 0, n = 0;
+    for (let k = 0; k < d.length; k += 4){ const r = d[k], g = d[k+1], b = d[k+2]; ar += r; ag += g; ab += b; n++;
+      const [h, s, l] = rgb2hsl(r, g, b); if (s < .22 || l < .12 || l > .9) continue;
+      const w = s * (1 - Math.abs(l - .5)), q = bins[Math.floor(h / 20) % 18]; q.w += w; q.r += r * w; q.g += g * w; q.b += b * w; }
+    const avg = rgb2hsl(ar / n, ag / n, ab / n);
+    const order = bins.map((q, k) => ({...q, k})).filter(q => q.w > 0).sort((u, v) => v.w - u.w);
+    const col = q => rgb2hsl(q.r / q.w, q.g / q.w, q.b / q.w), tot = order.reduce((m, q) => m + q.w, 0);
+    if (!order.length || tot < 12) return {c1: avg, c2: avg, grey: true};
+    const first = order[0], second = order.find(q => Math.min(Math.abs(q.k - first.k), 18 - Math.abs(q.k - first.k)) >= 3 && q.w > first.w * .15) || first;
+    return {c1: col(first), c2: col(second), grey: false};
+  }catch{ return null; }
+}
+const hsl = (h, s, l, al = 1) => `hsl(${Math.round(h)} ${Math.round(s * 100)}% ${Math.round(l * 100)}%${al < 1 ? ' / ' + al : ''})`;
+function palette(url){
+  if (palCache.has(url)) return Promise.resolve(palCache.get(url));
+  return new Promise(res => { const img = new Image(); img.onload = () => { const p = paletteOf(img); palCache.set(url, p); res(p); }; img.onerror = () => { palCache.set(url, null); res(null); }; img.src = url; });
+}
+let ambKey = null, ambFlip = 0;
+function paintAmbient(){
+  const it = lastState?.item, on = pref('ambient', true), root = document.documentElement;
+  const key = !on ? 'off' : it ? coverUrl(albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv}) : 'none';
+  if (key === ambKey) return; ambKey = key;
+  const layers = [...document.querySelectorAll('#amb i')];
+  if (key === 'off'){ layers.forEach(l => l.classList.remove('on')); root.style.removeProperty('--acc'); root.style.setProperty('--amb-bg', 'none'); return; }
+  (key === 'none' ? Promise.resolve(null) : palette(key)).then(p => {
+    if (ambKey !== key) return;
+    const next = layers[ambFlip = 1 - ambFlip], prev = layers[1 - ambFlip];
+    if (!p){ next.style.background = 'radial-gradient(70% 55% at 12% 0%,hsl(228 40% 32% / .5),transparent 70%),radial-gradient(60% 50% at 95% 100%,hsl(250 30% 28% / .4),transparent 70%)'; root.style.removeProperty('--acc'); }
+    else { const [h1, s1] = p.c1, [h2, s2] = p.c2, k1 = p.grey ? .06 : Math.min(s1, .75), k2 = p.grey ? .06 : Math.min(s2, .75);
+      next.style.background = `radial-gradient(95% 60% at 6% 0%,${hsl(h1, k1, .46, .72)},transparent 72%),radial-gradient(85% 55% at 100% 100%,${hsl(h2, k2, .44, .58)},transparent 72%),radial-gradient(60% 40% at 80% 18%,${hsl(h2, k2, .5, .24)},transparent 70%)`;
+      root.style.setProperty('--acc', p.grey ? '#DDE2EC' : hsl(h1, Math.min(s1 + .1, .9), .74)); }
+    root.style.setProperty('--amb-bg', next.style.background);
+    next.classList.add('on'); prev.classList.remove('on');
+  });
+}
+
 /* ---------- start ---------- */
 window.SA_resume = () => { render(); if (lib && Date.now() - (lib.loadedAt || 0) > 10 * 60 * 1000) loadLibrary(true); loadLocal().then(() => render()); };
 (async () => {
   try{ const s = SA ? JSON.parse(SA.state()) : null; if (s) SA_state(s); }catch{}
+  paintAmbient();
   if (SA){ try{ const I = JSON.parse(SA.info()); SA_insets(I.insetTop || 24, I.insetBottom || 16); if (!I.configured) tab = 'set'; }catch{} }
   render();
   await loadLocal();
   await loadLibrary();
   if (lib) lib.loadedAt = Date.now();
 })();
+
 

@@ -299,3 +299,67 @@ svg.i.f{fill:currentColor;stroke-width:1.4}
 .fontpick .it b{font-weight:600}
 .fontpick .it .sm{margin-left:auto;font-size:15px;color:var(--muted)}
 .lay.l3 .it .t,.lay.l4 .it .t,.lay.l3 .it .s,.lay.l4 .it .s{align-self:stretch}
+
+/* ---- ambient (cover colours behind everything) ---- */
+#amb{position:fixed;inset:0;z-index:0;pointer-events:none}
+#amb i{position:absolute;inset:0;opacity:0;transition:opacity .9s ease}
+#amb i.on{opacity:1}
+#app{position:relative;z-index:1}
+body{background:var(--bg)}
+
+/* ---- now playing, Poweramp layout ---- */
+#np{background:var(--amb-bg,none),var(--bg);padding:calc(var(--st) + 12px) 18px calc(var(--sb) + 92px);transition:transform .32s cubic-bezier(.2,.75,.25,1)}
+#np .stage{flex:none;display:block;margin:0}
+#np .stage .cv{width:100%;max-height:none;aspect-ratio:1;border-radius:20px;box-shadow:0 30px 60px -22px rgba(0,0,0,.95);touch-action:pan-y}
+#np h2{margin:22px 0 0;font-size:20px;font-weight:600;color:var(--acc);text-align:center}
+#np .sub{font-size:15.5px;margin-top:6px}
+#np .icons{display:flex;justify-content:space-between;align-items:center;margin-top:20px;padding:0 6px}
+#np .icons span{display:flex;gap:14px}
+#np .icons button{width:44px;height:44px;display:grid;place-items:center;color:rgba(255,255,255,.4);position:relative}
+#np .icons button.on{color:var(--acc)}
+#np .icons svg.i{width:24px;height:24px}
+#np .icons .rep i{position:absolute;right:6px;bottom:6px;font-style:normal;font-size:10px;font-weight:900}
+#np .lower{margin-top:auto;padding-bottom:4px}
+#np .seek{position:relative;height:64px;touch-action:none;margin:0 -2px}
+#np .seek .tr2{position:absolute;left:0;right:0;top:29px;height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
+#np .seek .fl{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--acc);border-radius:3px}
+#np .pill{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:20px;background:rgba(24,26,34,.94);border-radius:99px;padding:8px 18px;font-size:16px;font-variant-numeric:tabular-nums;color:var(--ink);box-shadow:0 4px 18px rgba(0,0,0,.35)}
+#np .pill .pp{display:grid;place-items:center;color:var(--acc);background:none;width:auto;height:auto}
+#np .pill .pp svg.i{width:24px;height:24px}
+#np .src{display:flex;justify-content:center;align-items:center;gap:6px;font-size:13px;color:rgba(255,255,255,.78);margin-top:14px}
+#np .src svg.i{width:15px;height:15px;color:var(--acc)}
+#np .err{min-height:0;margin-bottom:6px}
+
+/* ---- the lyrics screen ---- */
+#lyv{position:fixed;inset:0;z-index:14;display:flex;flex-direction:column;background:var(--amb-bg,none),var(--bg);padding:calc(var(--st) + 10px) 0 calc(var(--sb) + var(--dock) + 18px)}
+#lyv .lh{display:flex;align-items:center;gap:14px;padding:0 14px}
+#lyv .lh .cv{width:84px;height:84px;border-radius:12px}
+#lyv .lh>div{flex:1;min-width:0}
+#lyv .lh b{display:block;font-size:17px;color:var(--acc);font-weight:600}
+#lyv .lh span{display:block;font-size:14.5px;margin-top:2px}
+#lyv .lh small{display:block;font-size:12.5px;color:var(--muted);margin-top:3px}
+#lyv .lh .ib{background:rgba(255,255,255,.06);border-radius:50%;width:44px;height:44px}
+#lyv .ly{position:relative;flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(transparent,#000 12%,#000 85%,transparent);mask-image:linear-gradient(transparent,#000 12%,#000 85%,transparent);text-align:center;padding:0 22px;margin-top:8px}
+#lyv .ly::-webkit-scrollbar{display:none}
+#lyv .ly p{margin:0;padding:9px 0;font-size:19px;line-height:1.45;color:rgba(238,241,247,.36);font-weight:600;transition:color .25s,transform .25s}
+#lyv .ly p.on{color:var(--ink);transform:scale(1.04)}
+#lyv .ly .pad{height:42%}
+#lyv .ly .plain{white-space:pre-wrap;font-size:16.5px;line-height:1.8;color:var(--ink);padding:24px 0}
+#lyv .ly .msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:16px}
+#app.ly-open #view{visibility:hidden}
+
+/* ---- the song menu: a card in the middle, like Poweramp ---- */
+#sheet.card{left:5%;right:5%;top:50%;bottom:auto;transform:translateY(-50%);border-radius:26px;border:1px solid var(--line);padding:16px 14px 10px;background:#262a36;animation:pop .2s ease-out;max-height:86vh}
+@keyframes pop{from{opacity:0;transform:translateY(-48%) scale(.96)}}
+.menu .mh{display:flex;gap:14px;align-items:flex-start}
+.menu .mh .cv{width:32%;aspect-ratio:1;border-radius:12px}
+.menu .mh>div{flex:1;min-width:0}
+.menu .mh b{display:block;color:var(--acc);font-size:17px;font-weight:600;line-height:1.3}
+.menu .mh>div>span.one{display:block;font-size:14px;margin-top:3px}
+.menu .mh small{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--muted);margin-top:5px}
+.menu .mh small svg.i{width:14px;height:14px}
+.menu .mh .stars{margin-top:12px}
+.menu .mg{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin-top:14px}
+.menu .mg button{display:flex;align-items:center;gap:14px;padding:13px 8px;font-size:16px;border-radius:12px;text-align:left}
+.menu .mg button:active{background:rgba(255,255,255,.06)}
+.menu .mg svg.i{color:var(--acc);width:22px;height:22px}
