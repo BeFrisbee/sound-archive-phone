@@ -17,7 +17,7 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
 	WebView web;
 	Updater.Release newer;
-	int insetTop, insetBottom;
+	int insetTop, insetBottom, keyboard;
 	boolean loaded;
 	Player.Listener mine;
 
@@ -48,6 +48,8 @@ public class MainActivity extends Activity {
 			if (Build.VERSION.SDK_INT >= 30) {
 				android.graphics.Insets b = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
 				insetTop = Math.round(b.top / d); insetBottom = Math.round(b.bottom / d);
+				android.graphics.Insets k = in.getInsets(WindowInsets.Type.ime());
+				keyboard = Math.round(k.bottom / d);
 			} else { insetTop = Math.round(in.getSystemWindowInsetTop() / d); insetBottom = Math.round(in.getSystemWindowInsetBottom() / d); }
 			insets();
 			return in;
@@ -62,7 +64,7 @@ public class MainActivity extends Activity {
 		Ops.flush(this);
 	}
 
-	void insets() { if (loaded) js("window.SA_insets&&SA_insets(" + insetTop + "," + insetBottom + ")"); }
+	void insets() { if (loaded) js("window.SA_insets&&SA_insets(" + insetTop + "," + insetBottom + "," + keyboard + ")"); }
 
 	void js(String code) { if (web != null) web.evaluateJavascript(code, null); }
 

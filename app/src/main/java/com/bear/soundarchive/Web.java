@@ -222,6 +222,7 @@ final class Web extends WebViewClient {
 				return "true";
 			}
 			case "pending": return Ops.pending(act).toString();
+			case "lyr": return App.net(act).post("/lyr", new JSONObject(arg)).toString();
 			case "local": return local().toString();
 			case "download": return download(new JSONObject(arg));
 			case "stopDownload": stopDownload = true; return "true";
