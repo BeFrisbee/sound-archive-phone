@@ -1,0 +1,43 @@
+name: APK 만들기
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: APK 빌드
+        env:
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEY_PASSWORD" ]; then echo "::error::저장소 Secrets에 KEY_PASSWORD가 없어요"; exit 1; fi
+          gradle :app:assembleRelease --no-daemon
+
+      - name: 파일 이름 정리
+        run: cp app/build/outputs/apk/release/app-release.apk sound-archive-phone-${{ github.run_number }}.apk
+
+      - name: 릴리스에 올리기
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: 폰 도우미 ${{ github.run_number }}
+          body: 앱 안의 업데이트 버튼으로 설치하거나, 이 페이지에서 apk 파일을 눌러 설치하세요.
+          files: sound-archive-phone-${{ github.run_number }}.apk
+          make_latest: true

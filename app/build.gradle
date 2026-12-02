@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.bear.soundarchive'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.bear.soundarchive'
+        minSdk 26
+        targetSdk 35
+        // the build number from GitHub becomes the version, so every new APK installs over the old one
+        versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+        versionName '0.1.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
+    }
+
+    // one fixed key, so a new APK installs over the previous one. The key file is locked with a password kept in the
+    // repository secret KEY_PASSWORD (Settings > Secrets and variables > Actions); without it the file is useless.
+    signingConfigs {
+        release {
+            storeFile file('sap.p12')
+            storeType 'pkcs12'
+            storePassword System.getenv('KEY_PASSWORD') ?: ''
+            keyAlias 'sap'
+            keyPassword System.getenv('KEY_PASSWORD') ?: ''
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
