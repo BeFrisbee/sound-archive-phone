@@ -102,8 +102,8 @@ function applyOp(o){
   else if (o.t === 'listNew'){ if (!lib.lists.some(x => x.tmp === o.tmp)) lib.lists.push({id: 'tmp:' + o.tmp, tmp: o.tmp, name: o.name, items: [...o.keys]}); }
 }
 function applyPending(){ exSet = new Set(lib.ex || []); for (const o of pendingOps) applyOp(o); }
-async function loadPending(){ try{ pendingOps = SA ? JSON.parse(await run('pending')) : []; }catch{ pendingOps = []; } }
-async function loadLocal(){ try{ local = new Set(SA ? JSON.parse(await run('local')) : []); }catch{ local = new Set(); } }
+async function loadPending(){ try{ pendingOps = SA ? (await run('pending')) : []; }catch{ pendingOps = []; } }
+async function loadLocal(){ try{ local = new Set(SA ? (await run('local')) : []); }catch{ local = new Set(); } }
 
 async function loadLibrary(quiet){
   if (libLoading) return; libLoading = true;
@@ -463,7 +463,7 @@ let syncPlan = null, syncBusy = false, syncPick = {};
 async function syncNow(){
   if (syncBusy) return; syncBusy = true; render();
   try{
-    syncPlan = JSON.parse(await run('sync'));
+    syncPlan = (await run('sync'));
     if (syncPlan.conflicts?.length){ syncBusy = false; syncPick = {}; render(); return conflictSheet(); }
     await syncFinish({});
   }catch(e){ toast(e.message, 4000); }
@@ -471,7 +471,7 @@ async function syncNow(){
 }
 async function syncFinish(choices){
   syncBusy = true;
-  try{ const r = JSON.parse(await run('syncFinish', choices)); syncPlan = null; const sm = r.summary || {};
+  try{ const r = (await run('syncFinish', choices)); syncPlan = null; const sm = r.summary || {};
     const stars = (sm.toPcRatings || 0) + (sm.toPhoneRatings || 0) + (sm.conflicts || 0);
     toast(stars || sm.toPcPlays || sm.lists ? `동기화했어요 · 별점 ${stars}곡 · Poweramp에서 들은 ${sm.toPcPlays || 0}회` : '동기화했어요 · 바뀐 것 없음', 4000);
     loadLibrary(true);
@@ -733,7 +733,7 @@ async function download(keys, name){
   if (dlBusy){ toast('다른 곡을 받는 중이에요'); return; }
   const I = info(); if (!I.storage){ toast('설정에서 「모든 파일 접근」을 먼저 허용해 주세요', 3500); run('storagePerm').catch(() => {}); return; }
   dlBusy = true; $('#dl').hidden = false; $('#dl .t').textContent = `「${name}」 받을 준비 중…`; $('#dl .bar i').style.width = '0';
-  try{ const r = JSON.parse(await run('download', {keys, name}));
+  try{ const r = (await run('download', {keys, name}));
     await loadLocal(); toast(r.stopped ? `멈췄어요 · ${r.got}곡 받음` : r.wanted ? `「${name}」 ${r.got}곡을 폰에 받았어요` : '이미 모두 폰에 있어요'); }
   catch(e){ toast(e.message, 4000); }
   dlBusy = false; $('#dl').hidden = true; render();
@@ -806,7 +806,7 @@ const ACTS = {
     if (upd){ updBusy = '받는 중…'; render();
       try{ await run('install'); updBusy = '설치 화면을 확인해 주세요'; }catch(e){ updBusy = e.message; } render(); return; }
     updBusy = '확인하는 중…'; render();
-    try{ upd = JSON.parse(await run('update')); updBusy = upd ? `빌드 ${upd.number} · 눌러서 설치` : '최신 버전이에요'; }catch(e){ updBusy = e.message; }
+    try{ upd = (await run('update')); updBusy = upd ? `빌드 ${upd.number} · 눌러서 설치` : '최신 버전이에요'; }catch(e){ updBusy = e.message; }
     render(); },
 };
 onEv('install', d => { updBusy = `받는 중… ${Math.round(d.done / Math.max(1, d.total) * 100)}%`; if (tab === 'set') { const el = document.querySelector('[data-act=update] span'); if (el) el.textContent = updBusy; } });
@@ -870,7 +870,7 @@ function drawLs(){
 }
 async function lsRun(){
   ls.busy = true; ls.msg = ''; ls.sel = -1; drawLs();
-  try{ const r = JSON.parse(await run('lyr', {do: 'search', k: ls.k, src: ls.src, title: ls.title, artist: ls.artist}));
+  try{ const r = (await run('lyr', {do: 'search', k: ls.k, src: ls.src, title: ls.title, artist: ls.artist}));
     ls.title = r.title; ls.artist = r.artist; ls.dur = r.dur; ls.list = r.list || [];
     if (!ls.list.length) ls.msg = ls.src === 'lrclib' ? '결과가 없어요. 아티스트를 비우거나 제목을 줄여 보세요. 한국 곡이면 벅스에서도 찾아보세요.' : '결과가 없어요. 일본 곡은 벅스에 영어 제목으로 올라와 있는 경우가 많아요.'; }
   catch(e){ ls.msg = e.message; }
@@ -881,10 +881,10 @@ async function lsClick(e){
   if (e.target.closest('[data-lsgo]')){ keepInputs(); return lsRun(); }
   const pk = e.target.closest('[data-lspick]');
   if (pk){ keepInputs(); ls.sel = +pk.dataset.lspick; const r = ls.list[ls.sel];
-    if (r.bugs && r.text == null){ r.loading = true; drawLs(); try{ const x = JSON.parse(await run('lyr', {do: 'bugs', k: ls.k, id: r.id})); r.text = x.text; r.kind = x.kind; }catch{ r.text = ''; } r.loading = false; }
+    if (r.bugs && r.text == null){ r.loading = true; drawLs(); try{ const x = (await run('lyr', {do: 'bugs', k: ls.k, id: r.id})); r.text = x.text; r.kind = x.kind; }catch{ r.text = ''; } r.loading = false; }
     drawLs(); return; }
   if (e.target.closest('[data-lsuse]')){ const r = ls.list[ls.sel]; if (!r?.text) return;
-    try{ const x = JSON.parse(await run('lyr', {do: 'save', k: ls.k, text: r.text, src: r.bugs ? 'bugs' : 'lrclib'}));
+    try{ const x = (await run('lyr', {do: 'save', k: ls.k, text: r.text, src: r.bugs ? 'bugs' : 'lrclib'}));
       closeSheet(); if (nowKey() === ls.k){ npLyr = x; npLyrK = ls.k; drawLyrics(); } toast('가사를 저장했어요'); }
     catch(err){ toast(err.message, 4000); } }
 }
