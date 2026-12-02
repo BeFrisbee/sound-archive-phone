@@ -4,16 +4,23 @@
     <!-- Android 11+ only lets an app see the apps it names here -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- music from the PC goes into the phone's Music folder -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
     <queries>
         <package android:name="com.maxmpz.audioplayer" />
     </queries>
 
     <application
-        android:label="사운드 아카이브 폰 도우미"
+        android:label="사운드 아카이브"
         android:icon="@drawable/ic_app"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        android:requestLegacyExternalStorage="true"
+        android:usesCleartextTraffic="true">
+        <!-- plain http is fine here: it only ever goes to the PC through Tailscale, which encrypts everything itself -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -22,6 +29,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".ToolsActivity" android:exported="false" />
         <!-- hears back from the system installer during an in-app update -->
         <receiver android:name=".InstallResult" android:exported="false" />
     </application>
