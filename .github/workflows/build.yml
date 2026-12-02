@@ -37,7 +37,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: 폰 도우미 ${{ github.run_number }}
+          name: 사운드 아카이브 ${{ github.run_number }}
           body: 앱 안의 업데이트 버튼으로 설치하거나, 이 페이지에서 apk 파일을 눌러 설치하세요.
           files: sound-archive-phone-${{ github.run_number }}.apk
           make_latest: true

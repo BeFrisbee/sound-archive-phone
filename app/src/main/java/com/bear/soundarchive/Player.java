@@ -1,0 +1,493 @@
+package com.bear.soundarchive;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.Icon;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.MediaPlayer;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Plays the queue in the background: keeps going with the screen off, shows the notification and lock-screen
+ * controls, answers headset buttons, pauses when headphones are pulled out or another app takes the sound.
+ * A song on the phone plays from its file; any other song streams from the PC.
+ */
+public class Player extends Service implements MediaPlayer.OnPreparedListener, MediaPlayer.OnCompletionListener,
+		MediaPlayer.OnErrorListener, AudioManager.OnAudioFocusChangeListener {
+
+	interface Listener { void onState(String json); }
+	static Listener listener;
+	static Player self;
+	static String pendingQueue; static int pendingIndex; static long pendingPos; static boolean pendingPlay;
+
+	static final String CH = "play";
+	static final int NOTE = 1;
+
+	final Handler h = new Handler(Looper.getMainLooper());
+	MediaPlayer mp; MediaSession session; AudioManager am; AudioFocusRequest focus; WifiManager.WifiLock wifi;
+	JSONArray items = new JSONArray();
+	List<Integer> order = new ArrayList<>();
+	int pos = -1;   // place in order
+	boolean shuffle; String repeat = "all";
+	boolean prepared, playing, buffering, wantPlay, foreground, noisyOn;
+	int seekTo; String error = ""; int queueVer = 1, errors;
+	double listened; int lastMs = -1; boolean counted; String countedKey;
+	Bitmap art; String artFor;
+
+	// ---- commands from the screen (any thread) ----
+	static void send(Context c, String action, String arg) {
+		Intent i = new Intent(c, Player.class).setAction(action);
+		if (arg != null) i.putExtra("arg", arg);
+		c.startService(i);
+	}
+	static void play(Context c, String queueJson, int index, long posMs) {
+		pendingQueue = queueJson; pendingIndex = index; pendingPos = posMs; pendingPlay = true;
+		send(c, "queue", null);
+	}
+
+	@Override public IBinder onBind(Intent i) { return null; }
+
+	@Override public void onCreate() {
+		super.onCreate();
+		self = this;
+		am = (AudioManager) getSystemService(AUDIO_SERVICE);
+		NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+		NotificationChannel ch = new NotificationChannel(CH, "재생", NotificationManager.IMPORTANCE_LOW);
+		ch.setShowBadge(false); nm.createNotificationChannel(ch);
+		session = new MediaSession(this, "SoundArchive");
+		session.setCallback(new MediaSession.Callback() {
+			@Override public void onPlay() { resume(); }
+			@Override public void onPause() { pause(); }
+			@Override public void onSkipToNext() { next(true); }
+			@Override public void onSkipToPrevious() { prev(); }
+			@Override public void onSeekTo(long p) { seek((int) p); }
+			@Override public void onStop() { pause(); }
+		});
+		Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+		session.setSessionActivity(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
+		session.setActive(true);
+		WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+		if (wm != null) { wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "sa:stream"); wifi.setReferenceCounted(false); }
+		restore();
+	}
+
+	@Override public int onStartCommand(Intent i, int flags, int startId) {
+		String a = i == null ? null : i.getAction();
+		String arg = i == null ? null : i.getStringExtra("arg");
+		if (a == null) return START_NOT_STICKY;
+		switch (a) {
+			case "queue": takeQueue(); break;
+			case "toggle": if (playing) pause(); else resume(); break;
+			case "play": resume(); break;
+			case "pause": pause(); break;
+			case "next": next(true); break;
+			case "prev": prev(); break;
+			case "seek": try { seek(Integer.parseInt(arg)); } catch (Exception ignored) {} break;
+			case "jump": try { jump(Integer.parseInt(arg)); } catch (Exception ignored) {} break;
+			case "shuffle": setShuffle("1".equals(arg)); break;
+			case "repeat": repeat = arg == null ? "all" : arg; save(); state(); break;
+			case "addNext": add(arg, true); break;
+			case "addEnd": add(arg, false); break;
+			case "remove": try { remove(Integer.parseInt(arg)); } catch (Exception ignored) {} break;
+			case "move": try { String[] p = arg.split(","); move(Integer.parseInt(p[0]), Integer.parseInt(p[1])); } catch (Exception ignored) {} break;
+			case "close": stopAll(); break;
+			case "state": state(); break;
+		}
+		return START_NOT_STICKY;
+	}
+
+	// ---- the queue ----
+	JSONObject cur() { return pos >= 0 && pos < order.size() ? items.optJSONObject(order.get(pos)) : null; }
+	String curKey() { JSONObject c = cur(); return c == null ? null : c.optString("k"); }
+
+	void takeQueue() {
+		if (pendingQueue == null) return;
+		try { items = new JSONArray(pendingQueue); } catch (Exception e) { items = new JSONArray(); }
+		pendingQueue = null;
+		order = new ArrayList<>(); for (int k = 0; k < items.length(); k++) order.add(k);
+		int start = Math.max(0, Math.min(items.length() - 1, pendingIndex));
+		if (shuffle) shuffleFrom(start); else pos = start;
+		queueVer++; errors = 0;
+		load((int) pendingPos, pendingPlay);
+	}
+
+	void shuffleFrom(int itemIndex) {
+		List<Integer> rest = new ArrayList<>(); for (int k = 0; k < items.length(); k++) if (k != itemIndex) rest.add(k);
+		Collections.shuffle(rest);
+		order = new ArrayList<>(); if (itemIndex >= 0 && itemIndex < items.length()) order.add(itemIndex); order.addAll(rest);
+		pos = order.isEmpty() ? -1 : 0;
+	}
+
+	void setShuffle(boolean on) {
+		shuffle = on;
+		int curItem = pos >= 0 && pos < order.size() ? order.get(pos) : 0;
+		if (on) shuffleFrom(curItem);
+		else { order = new ArrayList<>(); for (int k = 0; k < items.length(); k++) order.add(k); pos = items.length() == 0 ? -1 : curItem; }
+		queueVer++; save(); state();
+	}
+
+	void add(String json, boolean next) {
+		try {
+			JSONArray add = new JSONArray(json);
+			if (add.length() == 0) return;
+			boolean empty = cur() == null;
+			int at = next && pos >= 0 ? pos + 1 : order.size();
+			for (int k = 0; k < add.length(); k++) { items.put(add.get(k)); order.add(Math.min(at + k, order.size()), items.length() - 1); }
+			queueVer++;
+			if (empty) { pos = at; load(0, false); }
+			save(); state();
+		} catch (Exception ignored) {}
+	}
+
+	void remove(int p) {
+		if (p < 0 || p >= order.size() || p == pos) return;
+		order.remove(p); if (p < pos) pos--;
+		queueVer++; save(); state();
+	}
+
+	void move(int from, int to) {
+		if (from < 0 || from >= order.size() || to < 0 || to >= order.size() || from == to) return;
+		int curItem = order.get(pos);
+		order.add(to, order.remove(from));
+		pos = order.indexOf(curItem);
+		queueVer++; save(); state();
+	}
+
+	void jump(int p) { if (p < 0 || p >= order.size()) return; pos = p; errors = 0; load(0, true); }
+
+	// ---- playing ----
+	void load(int startMs, boolean play) {
+		release();
+		JSONObject c = cur();
+		error = ""; counted = false; listened = 0; lastMs = -1;
+		if (c == null) { state(); return; }
+		String k = c.optString("k");
+		mp = new MediaPlayer();
+		mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+		mp.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK);
+		mp.setOnPreparedListener(this); mp.setOnCompletionListener(this); mp.setOnErrorListener(this);
+		mp.setOnInfoListener((m, what, extra) -> {
+			if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) { buffering = true; state(); }
+			else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) { buffering = false; state(); }
+			return false;
+		});
+		try {
+			File f = App.music(k);
+			if (f.isFile()) { mp.setDataSource(f.getPath()); if (wifi != null) wifi.release(); }
+			else {
+				if (!App.configured(this)) throw new Exception("폰에 없는 곡이고, PC 연결이 설정되지 않았어요");
+				Net n = App.net(this);
+				Map<String, String> head = new HashMap<>(); head.put("X-Code", n.code);
+				mp.setDataSource(this, Uri.parse(n.base() + "/file?p=" + URLEncoder.encode(k, "UTF-8")), head);
+				if (wifi != null) wifi.acquire();
+			}
+			prepared = false; buffering = true; wantPlay = play; seekTo = startMs;
+			mp.prepareAsync();
+		} catch (Exception e) { error = e.getMessage() == null ? "재생하지 못했어요" : e.getMessage(); buffering = false; wantPlay = false; release(); }
+		meta(); save(); state(); note();
+	}
+
+	@Override public void onPrepared(MediaPlayer m) {
+		if (m != mp) return;
+		prepared = true; buffering = false;
+		if (seekTo > 0) { try { mp.seekTo(seekTo); } catch (Exception ignored) {} seekTo = 0; }
+		meta();
+		if (wantPlay) resume(); else { state(); note(); }
+	}
+
+	@Override public void onCompletion(MediaPlayer m) {
+		if (m != mp) return;
+		tick();
+		if ("one".equals(repeat)) { jump(pos); return; }
+		next(false);
+	}
+
+	@Override public boolean onError(MediaPlayer m, int what, int extra) {
+		if (m != mp) return true;
+		boolean local = App.music(curKey() == null ? "" : curKey()).isFile();
+		error = local ? "이 파일을 재생하지 못했어요" : "PC에서 곡을 받아 오지 못했어요. PC가 켜져 있는지 확인해 주세요.";
+		playing = false; buffering = false; release(); state(); note();
+		// a song that will not play is skipped, but not endlessly
+		if (++errors < 3 && order.size() > 1) h.postDelayed(() -> next(true), 1200);
+		return true;
+	}
+
+	void resume() {
+		if (mp == null) { if (cur() != null) { load(lastPos(), true); } return; }
+		if (!prepared) { wantPlay = true; state(); return; }
+		if (!askFocus()) return;
+		mp.start(); playing = true; wantPlay = false; errors = 0;
+		noisy(true); goForeground(); h.removeCallbacks(ticker); h.post(ticker);
+		state(); note(); meta();
+	}
+
+	void pause() {
+		wantPlay = false;
+		if (mp != null && prepared && mp.isPlaying()) mp.pause();
+		playing = false; noisy(false); tick(); save(); state(); note();
+		if (foreground) { stopForeground(STOP_FOREGROUND_DETACH); foreground = false; }
+	}
+
+	void next(boolean byHand) {
+		if (order.isEmpty()) return;
+		if (pos + 1 < order.size()) { pos++; load(0, true); return; }
+		if ("all".equals(repeat) || byHand) {
+			if (shuffle && !byHand) shuffleFrom(order.get(0));
+			pos = 0; queueVer++; load(0, byHand ? playing || wantPlay : true);
+			return;
+		}
+		pos = 0; load(0, false);   // end of the queue: stop at the first song
+	}
+
+	void prev() {
+		if (mp != null && prepared && mp.getCurrentPosition() > 4000) { seek(0); return; }
+		if (pos > 0) { pos--; load(0, true); } else seek(0);
+	}
+
+	void seek(int ms) {
+		if (mp != null && prepared) { mp.seekTo(Math.max(0, ms)); lastMs = -1; }
+		else seekTo = ms;
+		state(); meta();
+	}
+
+	int lastPos() { return prefs().getInt("pt", 0); }
+
+	boolean askFocus() {
+		if (focus == null) focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+				.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+				.setOnAudioFocusChangeListener(this, h).setWillPauseWhenDucked(false).build();
+		return am.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+	}
+	boolean lostTransient;
+	@Override public void onAudioFocusChange(int f) {
+		if (f == AudioManager.AUDIOFOCUS_LOSS) { lostTransient = false; pause(); }
+		else if (f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) { if (playing) { lostTransient = true; pause(); } }
+		else if (f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) { if (mp != null && playing) mp.setVolume(.3f, .3f); }
+		else if (f == AudioManager.AUDIOFOCUS_GAIN) { if (mp != null) mp.setVolume(1f, 1f); if (lostTransient) { lostTransient = false; resume(); } }
+	}
+
+	final BroadcastReceiver noisyRx = new BroadcastReceiver() {
+		@Override public void onReceive(Context c, Intent i) { pause(); }
+	};
+	void noisy(boolean on) {
+		if (on == noisyOn) return; noisyOn = on;
+		if (on) {
+			IntentFilter f = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+			if (Build.VERSION.SDK_INT >= 33) registerReceiver(noisyRx, f, Context.RECEIVER_EXPORTED); else registerReceiver(noisyRx, f);
+		} else { try { unregisterReceiver(noisyRx); } catch (Exception ignored) {} }
+	}
+
+	// counts a play after half the song (at most 30 seconds) has really been heard, like the PC does
+	final Runnable ticker = new Runnable() { @Override public void run() { tick(); state(); if (playing) h.postDelayed(this, 1000); } };
+	void tick() {
+		if (mp == null || !prepared) return;
+		int now;
+		try { now = mp.getCurrentPosition(); } catch (Exception e) { return; }
+		if (lastMs >= 0 && playing) { int d = now - lastMs; if (d > 0 && d < 2500) listened += d / 1000.0; }
+		lastMs = now;
+		if (counted) return;
+		int dur = 0; try { dur = mp.getDuration(); } catch (Exception ignored) {}
+		double need = dur > 0 ? Math.min(30, dur / 2000.0) : 30;
+		if (listened >= need) {
+			counted = true; String k = curKey(); countedKey = k;
+			if (k != null) {
+				try { Ops.add(this, new JSONObject().put("t", "play").put("k", k).put("day", App.today())); } catch (Exception ignored) {}
+				Ops.flush(this);
+			}
+		}
+		if (System.currentTimeMillis() % 5 == 0) save();
+	}
+
+	// ---- what the screen, the notification and the lock screen show ----
+	String stateJson() {
+		JSONObject s = new JSONObject();
+		try {
+			JSONObject c = cur();
+			s.put("item", c == null ? JSONObject.NULL : c);
+			s.put("pos", pos); s.put("n", order.size()); s.put("qv", queueVer);
+			s.put("playing", playing); s.put("buffering", buffering && (wantPlay || playing)); s.put("err", error);
+			int at = 0, dur = 0;
+			if (mp != null && prepared) { try { at = mp.getCurrentPosition(); dur = mp.getDuration(); } catch (Exception ignored) {} }
+			else at = seekTo > 0 ? seekTo : (c == null ? 0 : lastPos());
+			if (dur <= 0 && c != null) dur = c.optInt("d") * 1000;
+			s.put("at", at); s.put("dur", dur); s.put("shuffle", shuffle); s.put("repeat", repeat);
+			s.put("counted", counted ? countedKey : JSONObject.NULL);
+		} catch (Exception ignored) {}
+		return s.toString();
+	}
+	void state() {
+		Listener l = listener; if (l != null) l.onState(stateJson());
+		PlaybackState.Builder b = new PlaybackState.Builder()
+				.setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT
+						| PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP);
+		long at = 0; try { if (mp != null && prepared) at = mp.getCurrentPosition(); } catch (Exception ignored) {}
+		b.setState(playing ? PlaybackState.STATE_PLAYING : buffering && wantPlay ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED, at, playing ? 1f : 0f);
+		session.setPlaybackState(b.build());
+	}
+
+	static String queueJson() {
+		Player p = self; if (p == null) return "{\"items\":[],\"pos\":-1}";
+		JSONObject o = new JSONObject(); JSONArray list = new JSONArray();
+		try { for (int k : p.order) list.put(p.items.get(k)); o.put("items", list); o.put("pos", p.pos); o.put("qv", p.queueVer); } catch (Exception ignored) {}
+		return o.toString();
+	}
+
+	void meta() {
+		JSONObject c = cur(); if (c == null) return;
+		String ak = c.optString("ak");
+		if (!ak.equals(artFor)) {
+			artFor = ak; art = null;
+			File f = App.cover(this, ak, c.optString("cv"));
+			if (f.isFile()) try { art = BitmapFactory.decodeFile(f.getPath()); } catch (Exception ignored) {}
+		}
+		long dur = 0; try { if (mp != null && prepared) dur = mp.getDuration(); } catch (Exception ignored) {}
+		if (dur <= 0) dur = c.optInt("d") * 1000L;
+		MediaMetadata.Builder m = new MediaMetadata.Builder()
+				.putString(MediaMetadata.METADATA_KEY_TITLE, c.optString("t"))
+				.putString(MediaMetadata.METADATA_KEY_ARTIST, c.optString("ar"))
+				.putString(MediaMetadata.METADATA_KEY_ALBUM, c.optString("al"))
+				.putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
+		if (art != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
+		session.setMetadata(m.build());
+	}
+
+	PendingIntent act(String a, int code) {
+		return PendingIntent.getService(this, code, new Intent(this, Player.class).setAction(a), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+	}
+	Notification build() {
+		JSONObject c = cur();
+		Notification.Builder b = new Notification.Builder(this, CH)
+				.setSmallIcon(R.drawable.ic_note)
+				.setContentTitle(c == null ? "사운드 아카이브" : c.optString("t"))
+				.setContentText(c == null ? "" : c.optString("ar") + (c.optString("al").isEmpty() ? "" : " - " + c.optString("al")))
+				.setLargeIcon(art)
+				.setVisibility(Notification.VISIBILITY_PUBLIC)
+				.setOngoing(playing)
+				.setShowWhen(false)
+				.setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
+				.setDeleteIntent(act("close", 9))
+				.addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_prev), "이전 곡", act("prev", 1)).build())
+				.addAction(new Notification.Action.Builder(Icon.createWithResource(this, playing ? R.drawable.ic_pause : R.drawable.ic_play), playing ? "일시정지" : "재생", act("toggle", 2)).build())
+				.addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_next), "다음 곡", act("next", 3)).build())
+				.setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+		return b.build();
+	}
+	void note() {
+		if (cur() == null) return;
+		NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+		try { nm.notify(NOTE, build()); } catch (Exception ignored) {}
+	}
+	void goForeground() {
+		if (foreground) { note(); return; }
+		try {
+			if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+			else startForeground(NOTE, build());
+			foreground = true;
+		} catch (Exception e) { note(); }
+	}
+
+	void stopAll() {
+		pause(); release();
+		NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE); nm.cancel(NOTE);
+		stopSelf();
+	}
+
+	void release() {
+		h.removeCallbacks(ticker);
+		if (mp != null) { try { mp.release(); } catch (Exception ignored) {} mp = null; }
+		prepared = false; playing = false;
+		if (wifi != null) try { wifi.release(); } catch (Exception ignored) {}
+	}
+
+	// ---- the queue survives the app being closed ----
+	SharedPreferences prefs() { return App.prefs(this); }
+	void save() {
+		JSONArray o = new JSONArray(); for (int k : order) o.put(k);
+		int at = 0; try { if (mp != null && prepared) at = mp.getCurrentPosition(); } catch (Exception ignored) {}
+		SharedPreferences.Editor e = prefs().edit().putString("pq", items.toString()).putString("po", o.toString()).putInt("pp", pos)
+				.putBoolean("psh", shuffle).putString("prep", repeat);
+		if (mp != null && prepared) e.putInt("pt", at);
+		else if (cur() == null) e.putInt("pt", 0);
+		e.apply();
+	}
+	void restore() {
+		SharedPreferences p = prefs();
+		try {
+			items = new JSONArray(p.getString("pq", "[]"));
+			JSONArray o = new JSONArray(p.getString("po", "[]"));
+			order = new ArrayList<>(); for (int k = 0; k < o.length(); k++) if (o.getInt(k) < items.length()) order.add(o.getInt(k));
+			pos = Math.min(p.getInt("pp", -1), order.size() - 1);
+			shuffle = p.getBoolean("psh", false); repeat = p.getString("prep", "all");
+		} catch (Exception e) { items = new JSONArray(); order = new ArrayList<>(); pos = -1; }
+	}
+	/** What the mini player shows before the service has started (right after the app opens). */
+	static String saved(Context c) {
+		if (self != null) return self.stateJson();
+		SharedPreferences p = App.prefs(c);
+		JSONObject s = new JSONObject();
+		try {
+			JSONArray items = new JSONArray(p.getString("pq", "[]")), o = new JSONArray(p.getString("po", "[]"));
+			int pos = p.getInt("pp", -1);
+			JSONObject item = pos >= 0 && pos < o.length() ? items.optJSONObject(o.getInt(pos)) : null;
+			s.put("item", item == null ? JSONObject.NULL : item); s.put("pos", pos); s.put("n", o.length()); s.put("qv", 0);
+			s.put("playing", false); s.put("buffering", false); s.put("err", "");
+			s.put("at", p.getInt("pt", 0)); s.put("dur", item == null ? 0 : item.optInt("d") * 1000);
+			s.put("shuffle", p.getBoolean("psh", false)); s.put("repeat", p.getString("prep", "all")); s.put("counted", JSONObject.NULL);
+		} catch (Exception ignored) {}
+		return s.toString();
+	}
+	static String savedQueue(Context c) {
+		if (self != null) return queueJson();
+		SharedPreferences p = App.prefs(c);
+		JSONObject q = new JSONObject();
+		try {
+			JSONArray items = new JSONArray(p.getString("pq", "[]")), o = new JSONArray(p.getString("po", "[]")), list = new JSONArray();
+			for (int k = 0; k < o.length(); k++) if (o.getInt(k) < items.length()) list.put(items.get(o.getInt(k)));
+			q.put("items", list); q.put("pos", p.getInt("pp", -1)); q.put("qv", 0);
+		} catch (Exception ignored) {}
+		return q.toString();
+	}
+
+	@Override public void onTaskRemoved(Intent root) { if (!playing) stopAll(); }
+
+	@Override public void onDestroy() {
+		save(); release(); noisy(false);
+		if (focus != null) am.abandonAudioFocusRequest(focus);
+		session.release();
+		if (self == this) self = null;
+		super.onDestroy();
+	}
+}

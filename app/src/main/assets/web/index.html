@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>사운드 아카이브</title>
+<link rel="stylesheet" href="web/app.css">
+</head><body>
+<div id="app">
+  <main id="view"></main>
+  <section id="np" aria-hidden="true"></section>
+  <div id="dock">
+    <div class="mp" id="mini" hidden>
+      <span class="cv" id="mini-cv"></span>
+      <p><b id="mini-t"></b><span id="mini-s"></span></p>
+      <button class="ib" id="mini-pp" aria-label="재생"></button>
+    </div>
+    <div class="ln" id="mini-ln" hidden><i></i></div>
+    <nav class="tb" id="tabs">
+      <button data-tab="home" aria-label="홈"></button>
+      <button data-tab="lib" aria-label="보관함"></button>
+      <button data-tab="lists" aria-label="재생목록"></button>
+      <button data-tab="set" aria-label="설정"></button>
+    </nav>
+  </div>
+  <div id="dl" hidden><div class="t"></div><div class="bar"><i></i></div><button class="lk" id="dl-stop">멈추기</button></div>
+  <div id="sheet-bg" hidden></div>
+  <section id="sheet" hidden></section>
+  <div id="toast" hidden></div>
+</div>
+<script src="web/app.js"></script>
+</body></html>

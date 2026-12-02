@@ -12,7 +12,7 @@ android {
         targetSdk 35
         // the build number from GitHub becomes the version, so every new APK installs over the old one
         versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
-        versionName '0.1.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
+        versionName '1.0.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
     }
 
     // one fixed key, so a new APK installs over the previous one. The key file is locked with a password kept in the
