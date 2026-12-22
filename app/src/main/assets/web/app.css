@@ -60,7 +60,7 @@ svg.i.f{fill:currentColor;stroke-width:1.4}
 .stars.live::after{content:"";position:absolute;inset:-10px -4px}
 
 /* carousel */
-.car{display:flex;gap:12px;overflow-x:auto;padding:0 16px 4px;scrollbar-width:none;scroll-snap-type:x proximity}
+.car{display:flex;gap:12px;overflow-x:auto;padding:0 16px 4px;scrollbar-width:none;scroll-snap-type:x proximity;scroll-padding:0 16px}
 .car::-webkit-scrollbar{display:none}
 .car .card{flex:none;width:27vw;max-width:150px;text-align:left;scroll-snap-align:start}
 .car .cv{width:100%;aspect-ratio:1}
@@ -363,3 +363,5 @@ body{background:var(--bg)}
 .menu .mg button{display:flex;align-items:center;gap:14px;padding:13px 8px;font-size:16px;border-radius:12px;text-align:left}
 .menu .mg button:active{background:rgba(255,255,255,.06)}
 .menu .mg svg.i{color:var(--acc);width:22px;height:22px}
+
+#mini-s.bad{color:#ff9d9d}

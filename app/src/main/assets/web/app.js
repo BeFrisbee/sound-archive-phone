@@ -488,6 +488,8 @@ function conflictSheet(){
 
 /* ---------- the player ---------- */
 let lastState = null, stateAt = 0, npOpen = false, npLyr = null, npLyrK = null, dataOk = false;
+// Android runs a phone function only when it gets exactly as many values as it was written for: always two here
+const cmd = (c, arg) => { if (SA) SA.cmd(c, arg == null ? '' : String(arg)); };
 const nowKey = () => lastState?.item?.k || null;
 const itemOf = t => ({k: t.k, t: t.t, ar: t.ar || '', al: t.a.l ? '' : t.a.t, ak: t.a.k, cv: t.a.cv || '', d: t.dur || 0});
 function queueNow(){ try{ return SA ? JSON.parse(SA.queue()) : {items: [], pos: -1}; }catch{ return {items: [], pos: -1}; } }
@@ -506,7 +508,7 @@ async function playList(list, start = 0, shuffle){
   if (!list.length) return;
   if (!(await okToStream(list.slice(start, start + 3)))) return;
   if (!SA){ toast('폰 앱 안에서만 재생돼요'); return; }
-  if (shuffle != null) SA.cmd('shuffle', shuffle ? '1' : '0');
+  if (shuffle != null) cmd('shuffle', shuffle ? '1' : '0');
   SA.play(JSON.stringify(list.map(itemOf)), start, 0);
 }
 function playTrackIn(k, ctx){
@@ -514,9 +516,8 @@ function playTrackIn(k, ctx){
   let list = t.a.tracks;
   if (ctx === 'list'){ const l = lib.lists.find(x => x.id === here().id); if (l) list = l.items.map(x => tracks.get(x)).filter(Boolean); }
   else if (ctx === 'rank'){ list = [...document.querySelectorAll('#view [data-play]')].map(e => tracks.get(e.dataset.play)).filter(Boolean); }
-  if (nowKey() === k && lastState){ SA?.cmd('toggle'); return; }
-  const shuf = lastState?.shuffle;
-  playList(list, Math.max(0, list.indexOf(t)), shuf ? false : undefined);
+  if (nowKey() === k && lastState){ cmd('toggle'); return; }
+  playList(list, Math.max(0, list.indexOf(t)));   // shuffle stays as it was: the song tapped comes first, the rest is mixed
 }
 function shuffled(list){ const a = [...list]; for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
@@ -542,7 +543,7 @@ function paintMini(){
   const a = albumsByKey.get(it.ak);
   const src = coverUrl(a || {k: it.ak, cv: it.cv});
   if ($('#mini-cv').dataset.src !== src){ $('#mini-cv').dataset.src = src; $('#mini-cv').innerHTML = `<img src="${src}" alt="" onerror="this.remove()">`; }
-  $('#mini-t').textContent = it.t; $('#mini-s').textContent = [it.ar, it.al].filter(Boolean).join(' - ');
+  $('#mini-t').textContent = it.t; $('#mini-s').textContent = s.err || (s.buffering ? '불러오는 중…' : [it.ar, it.al].filter(Boolean).join(' - ')); $('#mini-s').classList.toggle('bad', !!s.err);
   setIcon($('#mini-pp'), s.playing || s.buffering ? 'pause' : 'play');
 }
 function tickUi(){
@@ -555,7 +556,7 @@ function tickUi(){
   requestAnimationFrame(tickUi);
 }
 requestAnimationFrame(tickUi);
-$('#mini-pp').onclick = e => { e.stopPropagation(); if (!lastState?.item) return; if (!lastState.playing && !local.has(nowKey())) okToStream([{k: nowKey()}]).then(ok => ok && SA?.cmd('toggle')); else SA?.cmd('toggle'); };
+$('#mini-pp').onclick = e => { e.stopPropagation(); if (!lastState?.item) return; if (!lastState.playing && !local.has(nowKey())) okToStream([{k: nowKey()}]).then(ok => ok && cmd('toggle')); else cmd('toggle'); };
 $('#mini').onclick = () => openNp();
 
 /* full screen (Poweramp layout): big cover, title, small icon row, the progress bar low on the screen */
@@ -591,7 +592,8 @@ $('#np').addEventListener('pointermove', e => { if (!cvSwipe) return; const dx =
 ['pointerup', 'pointercancel'].forEach(t => $('#np').addEventListener(t, e => {
   if (!cvSwipe) return; const {c, x, moved} = cvSwipe, dx = e.clientX - x; cvSwipe = null;
   if (!moved){ if (t === 'pointerup') npMenu(); return; }
-  if (Math.abs(dx) > 80){ c.animate([{transform: c.style.transform, opacity: c.style.opacity}, {transform: `translateX(${dx > 0 ? 120 : -120}%)`, opacity: 0}], {duration: 180, easing: 'ease-in', fill: 'forwards'}); SA?.cmd(dx < 0 ? 'next' : 'prev'); }
+  if (Math.abs(dx) > 80){ c.animate([{transform: c.style.transform, opacity: c.style.opacity}, {transform: `translateX(${dx > 0 ? 120 : -120}%)`, opacity: 0}], {duration: 180, easing: 'ease-in', fill: 'forwards'}); cmd(dx < 0 ? 'next' : 'prev');
+    setTimeout(() => { if (c.isConnected){ c.getAnimations().forEach(x => x.cancel()); c.style.transform = ''; c.style.opacity = ''; } }, 600); }   // the same song starts again (first song, or the only one): the cover comes back
   else { c.animate([{transform: c.style.transform}, {transform: 'none'}], {duration: 200, easing: 'ease-out'}); c.style.transform = ''; c.style.opacity = ''; }
 }));
 // the song menu (Poweramp's long card): stars live here
@@ -627,7 +629,7 @@ function openLy(){
 }
 function closeLy(quiet){ if (!lyOpen) return; lyOpen = false; $('#app').classList.remove('ly-open'); $('#lyv').hidden = true; $('#lyv').innerHTML = ''; }
 $('#lyv').addEventListener('click', e => {
-  const p = e.target.closest('#ly p[data-n]'); if (p && npLyr?.lines){ SA?.cmd('seek', String(Math.round((npLyr.lines[+p.dataset.n].t + (npLyr.off || 0)) * 1000))); lyHold = 0; if (!lastState.playing) SA?.cmd('play'); }
+  const p = e.target.closest('#ly p[data-n]'); if (p && npLyr?.lines){ cmd('seek', String(Math.round((npLyr.lines[+p.dataset.n].t + (npLyr.off || 0)) * 1000))); lyHold = 0; if (!lastState.playing) cmd('play'); }
 });
 // lyrics: synced lines follow the song; a tap on a line jumps there
 async function loadLyrics(k){
@@ -673,12 +675,12 @@ document.addEventListener('touchstart', e => { if (e.target.closest('#ly')) lyHo
 let seekDrag = null;
 $('#np').addEventListener('pointerdown', e => {
   const s = e.target.closest('#seek'); if (!s || !lastState?.dur) return;
+  if (e.target.closest('.pill')) return;   // the play button in the middle of the bar
   s.setPointerCapture(e.pointerId); seekDrag = {s, f: 0};
-  if (e.target.closest('.pill')){ seekDrag = null; return; }
   const at = ev => { const r = s.getBoundingClientRect(), f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); seekDrag.f = f; $('#np .fl').style.width = f * 100 + '%'; $('#np-at').textContent = fmt(f * lastState.dur / 1000); };
   at(e);
   const mv = ev => at(ev), up = () => { s.removeEventListener('pointermove', mv); s.removeEventListener('pointerup', up); s.removeEventListener('pointercancel', up);
-    const ms = Math.round(seekDrag.f * lastState.dur); SA?.cmd('seek', String(ms)); lastState.at = ms; stateAt = performance.now(); seekDrag = null; };
+    const ms = Math.round(seekDrag.f * lastState.dur); cmd('seek', String(ms)); lastState.at = ms; stateAt = performance.now(); seekDrag = null; };
   s.addEventListener('pointermove', mv); s.addEventListener('pointerup', up); s.addEventListener('pointercancel', up);
 });
 
@@ -696,7 +698,7 @@ function trackSheet(k){
     <button class="it" data-s="album">${ic('album')}앨범으로 가기</button>
     ${has ? `<button class="it" data-s="del">${ic('trash')}폰에서 지우기</button>` : `<button class="it" data-s="get">${ic('save')}폰에 받기</button>`}`);
   $('#sheet').onclick = e => { const b = e.target.closest('[data-s]'); if (!b) return; const a = b.dataset.s; closeSheet();
-    if (a === 'next' || a === 'end'){ if (!lastState?.item){ playList([t]); return; } SA?.cmd(a === 'next' ? 'addNext' : 'addEnd', JSON.stringify([itemOf(t)])); toast(a === 'next' ? '다음에 재생해요' : '큐 끝에 넣었어요'); }
+    if (a === 'next' || a === 'end'){ if (!lastState?.item){ playList([t]); return; } cmd(a === 'next' ? 'addNext' : 'addEnd', JSON.stringify([itemOf(t)])); toast(a === 'next' ? '다음에 재생해요' : '큐 끝에 넣었어요'); }
     else if (a === 'list') listPick([k]);
     else if (a === 'album'){ if (npOpen) closeNp(); go({v: 'album', k: t.a.k}); }
     else if (a === 'get') download([k], t.t);
@@ -722,8 +724,8 @@ function queueSheet(){
   const q = queueNow();
   if (!q.items.length){ openSheet(`<h3>지금 재생 큐</h3><p class="txt">비어 있어요. 앨범이나 곡을 누르면 채워져요.</p>`); return; }
   openSheet(`<h3>지금 재생 큐 · ${q.items.length}곡</h3><div class="q">${q.items.map((it, n) => `<div class="tr${n === q.pos ? ' now' : ''}" data-jump="${n}"><em>${n + 1}</em><p><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' - '))}</span></p>${n === q.pos ? '' : `<button class="x" data-rm="${n}" aria-label="빼기">${ic('x')}</button>`}</div>`).join('')}</div>`);
-  $('#sheet').onclick = e => { const rm = e.target.closest('[data-rm]'); if (rm){ SA?.cmd('remove', rm.dataset.rm); setTimeout(queueSheet, 150); return; }
-    const j = e.target.closest('[data-jump]'); if (j){ SA?.cmd('jump', j.dataset.jump); closeSheet(); } };
+  $('#sheet').onclick = e => { const rm = e.target.closest('[data-rm]'); if (rm){ cmd('remove', rm.dataset.rm); setTimeout(queueSheet, 150); return; }
+    const j = e.target.closest('[data-jump]'); if (j){ cmd('jump', j.dataset.jump); closeSheet(); } };
   requestAnimationFrame(() => { const now = $('#sheet .tr.now'); if (now) $('#sheet').scrollTop = now.offsetTop - 120; });
 }
 
@@ -750,8 +752,8 @@ function removeLocal(keys, name){
 /* ---------- taps ---------- */
 let longT = 0, longFired = false, longStart = null;
 document.addEventListener('pointerdown', e => {
-  const el = e.target.closest('[data-long]'); if (!el) return;
-  longFired = false; longStart = [e.clientX, e.clientY]; clearTimeout(longT);
+  longFired = false;   // a long press may end without a click: the next tap must count
+  const el = e.target.closest('[data-long]'); if (!el) return; longStart = [e.clientX, e.clientY]; clearTimeout(longT);
   longT = setTimeout(() => { longFired = true; navigator.vibrate?.(12); trackSheet(el.dataset.play); }, 480);
 });
 document.addEventListener('pointermove', e => { if (longStart && Math.hypot(e.clientX - longStart[0], e.clientY - longStart[1]) > 10){ clearTimeout(longT); longStart = null; } });
@@ -769,7 +771,7 @@ const ACTS = {
   playFolder: () => { const n = nodeAt(here().path); if (n) playList(allAlbums(n).sort((x, y) => x.k.localeCompare(y.k, 'ko')).flatMap(a => a.tracks), 0, false); },
   playAlbum: () => { const a = albumsByKey.get(here().k); if (a) playList(a.tracks, 0, false); },
   shuffleAlbum: () => { const a = albumsByKey.get(here().k); if (a) playList(shuffled(a.tracks), 0, false); },
-  queueAlbum: () => { const a = albumsByKey.get(here().k); if (!a) return; if (!lastState?.item) return playList(a.tracks, 0); SA?.cmd('addEnd', JSON.stringify(a.tracks.map(itemOf))); toast(`큐 끝에 ${a.tracks.length}곡을 넣었어요`); },
+  queueAlbum: () => { const a = albumsByKey.get(here().k); if (!a) return; if (!lastState?.item) return playList(a.tracks, 0); cmd('addEnd', JSON.stringify(a.tracks.map(itemOf))); toast(`큐 끝에 ${a.tracks.length}곡을 넣었어요`); },
   getAlbum: () => { const a = albumsByKey.get(here().k); if (a) download(a.tracks.map(t => t.k), a.t); },
   delAlbum: () => { const a = albumsByKey.get(here().k); if (a) removeLocal(a.tracks.map(t => t.k), a.t); },
   playList: () => { const l = lib.lists.find(x => x.id === here().id); if (l) playList(l.items.map(k => tracks.get(k)).filter(Boolean), 0, false); },
@@ -780,10 +782,10 @@ const ACTS = {
   closeNp: () => closeNp(),
   npAlbum: () => { const it = lastState?.item; if (it && albumsByKey.get(it.ak)){ closeNp(); go({v: 'album', k: it.ak}); } },
   npMenu: () => npMenu(),
-  toggle: () => { if (!lastState.playing && !local.has(nowKey())) okToStream([{k: nowKey()}]).then(ok => ok && SA?.cmd('toggle')); else SA?.cmd('toggle'); },
-  prev: () => SA?.cmd('prev'), next: () => SA?.cmd('next'),
-  shuffle: () => { const on = !lastState?.shuffle; SA?.cmd('shuffle', on ? '1' : '0'); npHint(on ? '셔플 켬' : '셔플 끔'); },
-  repeat: () => { const r = lastState?.repeat || 'all', n = {all: 'one', one: 'off', off: 'all'}[r]; SA?.cmd('repeat', n); npHint({all: '큐 전체 반복', one: '한 곡 반복', off: '반복 안 함'}[n]); },
+  toggle: () => { if (!lastState.playing && !local.has(nowKey())) okToStream([{k: nowKey()}]).then(ok => ok && cmd('toggle')); else cmd('toggle'); },
+  prev: () => cmd('prev'), next: () => cmd('next'),
+  shuffle: () => { const on = !lastState?.shuffle; cmd('shuffle', on ? '1' : '0'); npHint(on ? '셔플 켬' : '셔플 끔'); },
+  repeat: () => { const r = lastState?.repeat || 'all', n = {all: 'one', one: 'off', off: 'all'}[r]; cmd('repeat', n); npHint({all: '큐 전체 반복', one: '한 곡 반복', off: '반복 안 함'}[n]); },
   fontPick: () => fontSheet(),
   ambToggle: () => { setPref('ambient', !pref('ambient', true)); ambKey = null; paintAmbient(); render(); },
   lyrSearch: () => lyrSearchSheet(),

@@ -179,6 +179,7 @@ final class Web extends WebViewClient {
 		// playback
 		@JavascriptInterface public void play(String queue, int index, int posMs) { Player.play(act, queue, index, posMs); }
 		@JavascriptInterface public void cmd(String c, String arg) { Player.send(act, c, arg); }
+		@JavascriptInterface public void cmd(String c) { Player.send(act, c, null); }   // Android picks the method by how many values were given
 		@JavascriptInterface public String state() { return Player.saved(act); }
 		@JavascriptInterface public String queue() { return Player.savedQueue(act); }
 		@JavascriptInterface public boolean has(String k) { return App.music(k).isFile(); }

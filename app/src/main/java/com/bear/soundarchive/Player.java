@@ -110,7 +110,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		if (a == null) return START_NOT_STICKY;
 		switch (a) {
 			case "queue": takeQueue(); break;
-			case "toggle": if (playing) pause(); else resume(); break;
+			case "toggle": if (playing || (buffering && wantPlay)) pause(); else resume(); break;   // also stops a song that is still loading
 			case "play": resume(); break;
 			case "pause": pause(); break;
 			case "next": next(true); break;
@@ -166,15 +166,17 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			boolean empty = cur() == null;
 			int at = next && pos >= 0 ? pos + 1 : order.size();
 			for (int k = 0; k < add.length(); k++) { items.put(add.get(k)); order.add(Math.min(at + k, order.size()), items.length() - 1); }
-			queueVer++;
-			if (empty) { pos = at; load(0, false); }
+			settle(); queueVer++;
+			if (empty) { pos = Math.min(at, order.size() - 1); load(0, false); }
 			save(); state();
 		} catch (Exception ignored) {}
 	}
 
 	void remove(int p) {
 		if (p < 0 || p >= order.size() || p == pos) return;
-		order.remove(p); if (p < pos) pos--;
+		int gone = order.remove(p); if (p < pos) pos--;
+		items.remove(gone);   // out of the list too, or shuffle would bring it back
+		for (int k = 0; k < order.size(); k++) if (order.get(k) > gone) order.set(k, order.get(k) - 1);
 		queueVer++; save(); state();
 	}
 
@@ -183,7 +185,14 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		int curItem = order.get(pos);
 		order.add(to, order.remove(from));
 		pos = order.indexOf(curItem);
-		queueVer++; save(); state();
+		settle(); queueVer++; save(); state();
+	}
+
+	/** Without shuffle the list itself takes the order shown, so turning shuffle on and off keeps what was moved or added. */
+	void settle() {
+		if (shuffle) return;
+		JSONArray n = new JSONArray(); for (int k : order) n.put(items.opt(k));
+		items = n; for (int k = 0; k < order.size(); k++) order.set(k, k);
 	}
 
 	void jump(int p) { if (p < 0 || p >= order.size()) return; pos = p; errors = 0; load(0, true); }
@@ -192,7 +201,8 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	void load(int startMs, boolean play) {
 		release();
 		JSONObject c = cur();
-		error = ""; counted = false; listened = 0; lastMs = -1;
+		error = ""; counted = false; listened = 0; lastMs = -1; seekTo = Math.max(0, startMs);
+		prefs().edit().putInt("pt", seekTo).apply();   // the place belongs to this song, not to the one before
 		if (c == null) { state(); return; }
 		String k = c.optString("k");
 		mp = new MediaPlayer();
@@ -214,14 +224,20 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 				mp.setDataSource(this, Uri.parse(n.base() + "/file?p=" + URLEncoder.encode(k, "UTF-8")), head);
 				if (wifi != null) wifi.acquire();
 			}
-			prepared = false; buffering = true; wantPlay = play; seekTo = startMs;
+			prepared = false; buffering = true; wantPlay = play;
 			mp.prepareAsync();
+			h.postDelayed(slow, 25000);
 		} catch (Exception e) { error = e.getMessage() == null ? "재생하지 못했어요" : e.getMessage(); buffering = false; wantPlay = false; release(); }
-		meta(); save(); state(); note();
+		meta(); save(); state();
+		if (wantPlay) goForeground(); else { note(); if (foreground) { stopForeground(STOP_FOREGROUND_DETACH); foreground = false; } }   // from the first moment, so locking the screen while it loads does not end it
 	}
+
+	/** The PC never answered: say so instead of waiting for ever. */
+	final Runnable slow = new Runnable() { @Override public void run() { if (mp != null && !prepared) onError(mp, 0, 0); } };
 
 	@Override public void onPrepared(MediaPlayer m) {
 		if (m != mp) return;
+		h.removeCallbacks(slow);
 		prepared = true; buffering = false;
 		if (seekTo > 0) { try { mp.seekTo(seekTo); } catch (Exception ignored) {} seekTo = 0; }
 		meta();
@@ -239,9 +255,14 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		if (m != mp) return true;
 		boolean local = App.music(curKey() == null ? "" : curKey()).isFile();
 		error = local ? "이 파일을 재생하지 못했어요" : "PC에서 곡을 받아 오지 못했어요. PC가 켜져 있는지 확인해 주세요.";
-		playing = false; buffering = false; release(); state(); note();
-		// a song that will not play is skipped, but not endlessly
-		if (++errors < 3 && order.size() > 1) h.postDelayed(() -> next(true), 1200);
+		boolean wanted = playing || wantPlay;
+		int at = prepared ? Math.max(0, lastMs) : seekTo;   // pressing play again goes on from here
+		playing = false; buffering = false; wantPlay = false; release(); seekTo = at;
+		prefs().edit().putInt("pt", at).apply();
+		state(); note();
+		// a broken file on the phone is skipped, but not endlessly; when the PC is away every song would fail, so it waits here
+		if (local && wanted && ++errors < 3 && order.size() > 1) h.postDelayed(() -> { if (mp == null) next(true); }, 1200);
+		else if (foreground) { stopForeground(STOP_FOREGROUND_DETACH); foreground = false; }
 		return true;
 	}
 
@@ -265,7 +286,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		if (order.isEmpty()) return;
 		if (pos + 1 < order.size()) { pos++; load(0, true); return; }
 		if ("all".equals(repeat) || byHand) {
-			if (shuffle && !byHand) shuffleFrom(order.get(0));
+			if (shuffle) shuffleFrom(order.get((int) (Math.random() * order.size())));
 			pos = 0; queueVer++; load(0, byHand ? playing || wantPlay : true);
 			return;
 		}
@@ -279,7 +300,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 
 	void seek(int ms) {
 		if (mp != null && prepared) { mp.seekTo(Math.max(0, ms)); lastMs = -1; }
-		else seekTo = ms;
+		else { seekTo = Math.max(0, ms); prefs().edit().putInt("pt", seekTo).apply(); }
 		state(); meta();
 	}
 
@@ -312,6 +333,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 
 	// counts a play after half the song (at most 30 seconds) has really been heard, like the PC does
 	final Runnable ticker = new Runnable() { @Override public void run() { tick(); state(); if (playing) h.postDelayed(this, 1000); } };
+	int ticks;
 	void tick() {
 		if (mp == null || !prepared) return;
 		int now;
@@ -328,7 +350,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 				Ops.flush(this);
 			}
 		}
-		if (System.currentTimeMillis() % 5 == 0) save();
+		if (++ticks % 5 == 0) save();
 	}
 
 	// ---- what the screen, the notification and the lock screen show ----
@@ -341,7 +363,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			s.put("playing", playing); s.put("buffering", buffering && (wantPlay || playing)); s.put("err", error);
 			int at = 0, dur = 0;
 			if (mp != null && prepared) { try { at = mp.getCurrentPosition(); dur = mp.getDuration(); } catch (Exception ignored) {} }
-			else at = seekTo > 0 ? seekTo : (c == null ? 0 : lastPos());
+			else at = mp != null ? seekTo : (c == null ? 0 : lastPos());
 			if (dur <= 0 && c != null) dur = c.optInt("d") * 1000;
 			s.put("at", at); s.put("dur", dur); s.put("shuffle", shuffle); s.put("repeat", repeat);
 			s.put("counted", counted ? countedKey : JSONObject.NULL);
@@ -426,7 +448,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	}
 
 	void release() {
-		h.removeCallbacks(ticker);
+		h.removeCallbacks(ticker); h.removeCallbacks(slow);
 		if (mp != null) { try { mp.release(); } catch (Exception ignored) {} mp = null; }
 		prepared = false; playing = false;
 		if (wifi != null) try { wifi.release(); } catch (Exception ignored) {}
