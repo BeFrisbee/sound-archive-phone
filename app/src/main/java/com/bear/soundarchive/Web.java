@@ -1,5 +1,10 @@
 package com.bear.soundarchive;
 
+import android.content.Context;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import java.util.Arrays;
 import android.Manifest;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -61,7 +66,8 @@ final class Web extends WebViewClient {
 			if (p.equals("/pc/library")) return library();
 			if (p.equals("/pc/album")) return pc("/album?k=" + enc(u.getQueryParameter("k")), null);
 			if (p.equals("/pc/lyrics")) return lyrics(u.getQueryParameter("k"));
-			if (p.equals("/cover")) return cover(u.getQueryParameter("k"), u.getQueryParameter("v"));
+			if (p.equals("/cover")) return cover(u.getQueryParameter("k"), u.getQueryParameter("v"), "1".equals(u.getQueryParameter("b")));
+			if (p.equals("/pc/wave")) return wave(u.getQueryParameter("k"));
 		} catch (Exception e) { return json(500, err(Net.why(e))); }
 		return json(404, err("없는 주소예요"));
 	}
@@ -132,15 +138,27 @@ final class Web extends WebViewClient {
 	}
 
 	static final Pattern COVER = Pattern.compile("(?i)^(cover|folder|front|album|jacket)\\.(jpe?g|png|webp)$");
-	WebResourceResponse cover(String k, String v) throws Exception {
-		File f = App.cover(act, k, v == null ? "" : v);
+	/** The sound wave of a song never changes, so it is asked for only once. */
+	WebResourceResponse wave(String k) throws Exception {
+		File f = new File(new File(act.getFilesDir(), "waves"), App.hash(k) + ".json");
+		if (!f.isFile()) App.writeFile(f, fromPc("/wave?k=" + enc(k), 120000));
+		return bytes(200, "application/json", App.readFile(f), null);
+	}
+
+	WebResourceResponse cover(String k, String v, boolean big) throws Exception {
+		String token = v == null ? "" : v;
+		File f = App.cover(act, k, big ? token + "|big" : token);
+		File before = App.cover(act, k, token.split("\\|", -1)[0]);   // fetched by an older version, or before the cover was changed
 		Map<String, String> h = new HashMap<>(); h.put("Cache-Control", "max-age=31536000");
 		if (f.isFile()) return bytes(200, "image/jpeg", App.readFile(f), h);
 		try {
-			byte[] b = fromPc("/cover?k=" + enc(k), 30000);
+			byte[] b = fromPc("/cover?k=" + enc(k) + (big ? "&b=1" : ""), 30000);
 			App.writeFile(f, b);
+			if (!big && !before.equals(f)) before.delete();
 			return bytes(200, "image/jpeg", b, h);
 		} catch (Exception e) {
+			if (big) return json(404, err("커버가 없어요"));   // the small one stays on the screen
+			if (before.isFile()) return bytes(200, "image/jpeg", App.readFile(before), null);
 			File dir = App.music(k); String[] names = dir.list();
 			if (names != null) for (String n : names) if (COVER.matcher(n).matches()) return bytes(200, "image/jpeg", App.readFile(new File(dir, n)), null);
 			return json(404, err("커버가 없어요"));
@@ -184,6 +202,27 @@ final class Web extends WebViewClient {
 		@JavascriptInterface public String queue() { return Player.savedQueue(act); }
 		@JavascriptInterface public boolean has(String k) { return App.music(k).isFile(); }
 		@JavascriptInterface public boolean metered() { return App.metered(act); }
+
+		/** Where the sound comes out: {t: bt | wire | spk, n: the name of the headphones}. */
+		@JavascriptInterface public String out() {
+			JSONObject o = new JSONObject();
+			try {
+				AudioManager am = (AudioManager) act.getSystemService(Context.AUDIO_SERVICE);
+				List<AudioDeviceInfo> l;
+				if (Build.VERSION.SDK_INT >= 33) l = am.getAudioDevicesForAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+				else l = Arrays.asList(am.getDevices(AudioManager.GET_DEVICES_OUTPUTS));
+				String t = "spk", n = "";
+				for (AudioDeviceInfo d : l) {
+					int y = d.getType();
+					boolean bt = y == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || y == 23 || y == 26 || y == 27;   // 23 hearing aid, 26 / 27 LE Audio (named only in newer Android)
+					boolean wire = y == AudioDeviceInfo.TYPE_WIRED_HEADSET || y == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || y == AudioDeviceInfo.TYPE_USB_DEVICE || y == AudioDeviceInfo.TYPE_USB_HEADSET;
+					if (bt) { t = "bt"; n = String.valueOf(d.getProductName()); break; }
+					if (wire) { t = "wire"; n = String.valueOf(d.getProductName()); }
+				}
+				o.put("t", t).put("n", n);
+			} catch (Exception ignored) {}
+			return o.toString();
+		}
 
 		@JavascriptInterface public void exit() { act.runOnUiThread(act::moveTaskToBack); }
 		@JavascriptInterface public void openUrl(String url) { act.runOnUiThread(() -> { try { act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {} }); }

@@ -34,6 +34,13 @@ const P = {
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   queue: '<path d="M4 6h12M4 11h12M4 16h7"/><path d="M15 14.500v6l5-3z" fill="currentColor"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',
+  moon: '<path d="M20 14.500A8.200 8.200 0 1 1 9.500 4a6.600 6.600 0 0 0 10.500 10.500z"/>',
+  listadd: '<path d="M4 6h15M4 11h9M4 16h7M17 12v8M13 16h8"/>',
+  bt: '<path d="M7 7.500l10 9-5 4.500V3l5 4.500-10 9"/>',
+  man: '<circle cx="12" cy="8" r="4"/><path d="M4.500 20c.6-4 3.500-6 7.500-6s6.900 2 7.500 6"/>',
+  phone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
+  ear: '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3.500" y="14" width="4" height="6" rx="1.500"/><rect x="16.500" y="14" width="4" height="6" rx="1.500"/>',
   lyrics: '<path d="M4 6h16M4 10h16M4 14h10M4 18h7"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   album: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
@@ -732,7 +739,7 @@ window.SA_state = s => {
   const prevK = nowKey(), prevQv = lastState?.qv;
   lastState = s; stateAt = performance.now();
   paintMini(); if (npOpen) paintNp(prevK !== nowKey());
-  if (lyOpen){ if (prevK !== nowKey()) openLy(lyFrom); else paintTp($('#lyv')); }
+  if (lyOpen){ if (prevK !== nowKey()) openLy(lyFrom); else paintLyDock(); }
   paintAmbient();
   setIcon($('#today-pp'), todayOn() ? 'pause' : 'play');
   if (prevK !== nowKey() && here().v === 'home' && !npOpen && lib && Date.now() - pgTouch > 1200 && !dnd){ const y = scrollY; render(); scrollTo(0, y); }
@@ -758,8 +765,8 @@ function tickUi(){
   if (lastState?.item){
     const p = posNow(), d = (lastState.dur || 0) / 1000;
     $('#mini .ln').style.width = d ? Math.min(100, p / d * 100) + '%' : '0';
-    if ((npOpen || lyOpen) && !seekDrag){ const box = npOpen ? $('#np') : $('#lyv'), f = d ? Math.min(1, p / d) : 0, fl = box.querySelector('.fl'); if (fl){ fl.style.width = box.querySelector('.kn').style.left = f * 100 + '%'; box.querySelector('.at').textContent = fmt(p); box.querySelector('.du').textContent = fmt(d); } }
-    if (npOpen) npLine();
+    if (npOpen) paintWave(p, d);
+    if (lyOpen && !seekDrag){ const fl = $('#lyv .fl'); if (fl) fl.style.width = fl.nextElementSibling.style.left = (d ? Math.min(1, p / d) * 100 : 0) + '%'; }
     if (lyOpen) lySync();
   }
   requestAnimationFrame(tickUi);
@@ -769,50 +776,105 @@ $('#mini-pp').onclick = e => { e.stopPropagation(); if (!lastState?.item) return
 $('#mini-nx').innerHTML = icf('next'); $('#mini-nx').onclick = e => { e.stopPropagation(); cmd('next'); };
 $('#mini').onclick = () => openNp();
 
-/* full screen: big cover, title and stars, and every button low on the screen where the thumb is */
+/* the player: a big cover over its own blurred colours, and the song's sound wave running under the play button */
 function openNp(){ if (!lastState?.item) return; closeLy(true); npOpen = true; $('#app').classList.add('np-open'); paintNp(true); $('#np').classList.add('open'); $('#np').setAttribute('aria-hidden', 'false'); paintTabs(); }
 function closeNp(){ npOpen = false; $('#app').classList.remove('np-open'); $('#np').classList.remove('open'); $('#np').setAttribute('aria-hidden', 'true'); paintTabs(); }
 const extOf = k => ((/\.([^.]+)$/.exec(k || '') || [])[1] || '').toLowerCase();
+const playAlbumOf = it => albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv};
+// the small cover at once, the sharp one over it when it is there
+const cvBig = a => `<span class="cv">${`<img src="${coverUrl(a)}" alt="" onerror="this.remove()">`}${lib?.ver >= 3 ? `<img class="hq" src="${coverUrl(a)}&b=1" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}</span>`;
+// the blurred cover behind the player and the lyrics; the old one fades out under the new
+function paintBack(el, a){
+  const url = pref('ambient', true) ? coverUrl(a) : ''; if (el.dataset.u === url) return; el.dataset.u = url;
+  const old = [...el.children]; if (!url){ old.forEach(x => x.remove()); return; }
+  const im = new Image(); im.alt = ''; im.onload = () => { if (el.dataset.u !== url) return; el.append(im); requestAnimationFrame(() => requestAnimationFrame(() => im.classList.add('in'))); setTimeout(() => old.forEach(x => x.remove()), 700); };
+  im.onerror = () => { if (el.dataset.u === url) old.forEach(x => x.remove()); }; im.src = url;
+}
 function paintNp(full){
   const s = lastState, it = s?.item; if (!it){ closeNp(); return; }
-  const a = albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv}, onPhone = local.has(it.k);
+  const a = playAlbumOf(it), on = !!(s.playing || s.buffering);
   if (full || !$('#np .stage')){
-    $('#np').innerHTML = `<div class="nt">${icb('closeNp', 'down', '닫기')}<button class="one" data-act="npAlbum">${esc(it.al || '')}</button>${icb('npMenu', 'more', '곡 메뉴')}</div>
-      <div class="stage" id="np-stage">${cvHtml(a)}</div>
-      <div class="ti"><div><h2 class="one">${esc(it.t)}</h2><p class="one">${esc(it.ar || '')}</p></div>${isEx(it.k) ? '' : starHtml(rating(it.k), 's-np', 't:' + it.k)}</div>
-      <button class="l1 one" id="np-l1" data-act="lyrics"></button><div class="btm"><div class="err" id="np-err"></div>${transport()}
-        <div class="b3"><button data-act="lyrics">${ic('lyrics')}가사</button><button data-act="queue">${ic('queue')}큐</button><button data-act="npList">${ic('plus')}재생목록</button></div></div>`;
-    lineK = null; getLyrics(it.k);
+    if (!$('#np .bg')) $('#np').innerHTML = '<div class="bg"></div><div class="fr"></div>';
+    paintBack($('#np .bg'), a);
+    $('#np .fr').innerHTML = `<div class="stage" id="np-stage">${cvBig(a)}</div>
+      <h2 class="one">${esc(it.t)}</h2><button class="su one" data-act="npAlbum">${esc([it.ar, it.al].filter(Boolean).join(' · '))}</button>
+      <div class="ir"><button data-act="lyrics" aria-label="가사">${ic('mic')}</button><button data-act="sleep" class="sl" aria-label="취침 타이머">${ic('moon')}<i></i></button><div>${isEx(it.k) ? '' : starHtml(rating(it.k), 's-np', 't:' + it.k)}</div><button data-act="repeat" class="rep" aria-label="반복">${ic('repeat')}<i></i></button><button data-act="shuffle" class="sh" aria-label="셔플">${ic('shuffle')}</button></div>
+      <div class="err" id="np-err"></div>
+      <div class="wave"><canvas></canvas><div class="cap"><i class="cb"></i><span class="at">0:00</span><button class="pp" data-act="toggle" aria-label="재생 / 일시정지"></button><span class="du">0:00</span></div></div>
+      <small class="ou one"></small>
+      <div class="bt"><button data-act="queue" aria-label="큐">${ic('queue')}</button><button data-act="npList" aria-label="재생목록에 넣기">${ic('listadd')}</button><button data-act="npAlbum" aria-label="앨범 보기">${ic('album')}</button><button data-act="npMenu" aria-label="곡 메뉴">${ic('more')}</button></div>`;
+    wvKey = ''; getWave(it.k); getLyrics(it.k);
   }
-  const ext = extOf(it.k).toUpperCase();
-  $('#np .src').textContent = s.buffering ? '불러오는 중…' : [onPhone ? '폰에 있는 곡' : 'PC에서 재생', ext].filter(Boolean).join(' · ');
+  $('#np').classList.toggle('playing', on);
+  setIcon($('#np .pp'), on ? 'pause' : 'play');
+  $('#np .sh').classList.toggle('on', !!s.shuffle);
+  const rep = s.repeat || 'all', rb = $('#np .rep'); rb.classList.toggle('on', rep !== 'off'); rb.querySelector('i').textContent = rep === 'one' ? '1' : '';
+  const sl = $('#np .sl'); sl.classList.toggle('on', !!(s.sleepAt || s.sleepEnd)); sl.querySelector('i').textContent = s.sleepAt ? Math.max(1, Math.ceil((s.sleepAt - Date.now()) / 60000)) + '분' : s.sleepEnd ? '끝' : '';
   $('#np-err').textContent = s.err || '';
-  paintTp($('#np'));
+  paintOut();
 }
-// the progress line and the five buttons, the same on the player and the lyrics screen
-const transport = () => `<div class="seek"><div class="tr2"><div class="fl"></div></div><i class="kn"></i></div><div class="tm"><span class="at">0:00</span><span class="src"></span><span class="du">0:00</span></div>
-  <div class="ctl"><button data-act="shuffle" class="side" aria-label="셔플">${ic('shuffle')}</button><button data-act="prev" aria-label="이전 곡">${icf('prev')}</button><button data-act="toggle" class="pp" aria-label="재생">${icf('play')}</button><button data-act="next" aria-label="다음 곡">${icf('next')}</button><button data-act="repeat" class="side rep" aria-label="반복">${ic('repeat')}<i></i></button></div>`;
-function paintTp(box){
-  const s = lastState, pp = box.querySelector('.pp'); if (!pp || !s) return;
-  setIcon(pp, s.playing || s.buffering ? 'pause' : 'play');
-  box.querySelector('[data-act=shuffle]').classList.toggle('on', !!s.shuffle);
-  const rep = s.repeat || 'all', rb = box.querySelector('.rep'); rb.classList.toggle('on', rep !== 'off'); rb.querySelector('i').textContent = rep === 'one' ? '1' : '';
+// where the sound comes out and what the file is
+function quality(it){
+  const w = npWave?.k === it.k ? npWave : null, ext = extOf(it.k).toUpperCase();
+  return [ext, w?.bits ? w.bits + 'bit' : '', w?.sr ? (w.sr / 1000).toFixed(1).replace('.0', '') + 'kHz' : '', w && !w.bits && w.kbps ? w.kbps + 'kbps' : ''].filter(Boolean).join(' ');
 }
-// the line being sung, under the title (a tap opens the lyrics)
-let lineK = null;
-function npLine(){
-  const el = $('#np-l1'); if (!el) return; let x = '';
-  if (npLyrK === nowKey() && npLyr?.kind === 'synced'){ const t = posNow() + .15 - (npLyr.off || 0); for (const l of npLyr.lines){ if (l.t > t) break; x = l.x; } }
-  if (x !== lineK){ lineK = x; el.textContent = x; }
+function paintOut(){
+  const it = lastState?.item, el = $('#np .ou'); if (!it || !el) return; let o = {}; try{ o = JSON.parse(SA.out()); }catch{}
+  const html = lastState.buffering ? '불러오는 중…' : ic(o.t === 'bt' ? 'bt' : o.t === 'wire' ? 'ear' : 'phone') + `<span class="one">${esc([o.t === 'bt' || o.t === 'wire' ? o.n || '이어폰' : '폰 스피커', quality(it)].filter(Boolean).join(' · '))}</span>`;
+  if (el.dataset.h !== html){ el.dataset.h = html; el.innerHTML = html; }
 }
-// the cover: a tap opens the song menu, a sideways swipe goes to the next / previous song
-let cvSwipe = null;
-$('#np').addEventListener('pointerdown', e => { const c = e.target.closest('#np-stage .cv'); if (!c) return; cvSwipe = {x: e.clientX, y: e.clientY, c, moved: false}; });
+
+/* the sound wave: one bar for every second and a half, the middle of the screen is now; dragging it moves through the song */
+const BAR = 1.5, BARPX = 5.33;
+let npWave = null, wvKey = '', scrub = null;
+async function getWave(k){
+  if (npWave?.k === k) return; npWave = null;
+  try{ const r = await fetch('/pc/wave?k=' + encodeURIComponent(k)); if (!r.ok) return; const j = await r.json(); if (nowKey() !== k || !j.p?.length) return;
+    const m = Math.round(BAR / j.step), b = []; for (let i = 0; i < j.p.length; i += m) b.push(Math.max(...j.p.slice(i, i + m)) / 99);
+    // most songs are loud all the way through: the quiet tenth is taken as low, so the loud and soft parts show
+    const lo = [...b].sort((x, y) => x - y)[Math.floor(b.length * .1)], span = 1 - lo; if (span > .04) b.forEach((v, i) => { b[i] = v >= lo ? .3 + .7 * Math.pow((v - lo) / span, 1.15) : .3 * v / lo; });
+    npWave = {...j, k, b}; wvKey = ''; paintOut(); }catch{}
+}
+function paintWave(p, d){
+  const cv = $('#np .wave canvas'); if (!cv) return; if (scrub) p = scrub.p;
+  const at = $('#np .at'), tx = fmt(p); if (at.textContent !== tx) at.textContent = tx; const du = $('#np .du'), dx = fmt(d); if (du.textContent !== dx) du.textContent = dx;
+  const w = cv.clientWidth, h = cv.clientHeight, acc = document.documentElement.style.getPropertyValue('--acc') || '#9FB4FF', key = [Math.round(p * 20), d, w, h, acc, npWave?.k].join('|'); if (key === wvKey || !w) return; wvKey = key;
+  const r = Math.min(3, devicePixelRatio || 1); if (cv.width !== Math.round(w * r)){ cv.width = Math.round(w * r); cv.height = Math.round(h * r); }
+  const g = cv.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h); g.fillStyle = acc;
+  const n = Math.ceil((d || 0) / BAR), base = Math.round(h * .73), up = base - 4, mid = w / 2, b = npWave?.b, i0 = Math.max(0, Math.floor((p / BAR) - mid / BARPX) - 1), i1 = Math.min(n, i0 + Math.ceil(w / BARPX) + 3);
+  for (let i = i0; i < i1; i++){
+    const x = mid + (i - p / BAR) * BARPX, v = b ? Math.max(.03, b[i] || 0) : .1 + .06 * Math.abs(Math.sin(i * 1.7)), H = v * up, on = x < mid;
+    const edge = Math.min(1, x / 26, (w - x) / 26); if (edge <= 0) continue;
+    g.globalAlpha = (on ? 1 : .5) * edge; g.fillRect(x, base - H, 2, H);
+    g.globalAlpha = (on ? .24 : .13) * edge; g.fillRect(x, base + 3, 2, H * .32);
+  }
+  g.globalAlpha = 1;
+}
+$('#np').addEventListener('pointerdown', e => {
+  const w = e.target.closest('.wave'); if (!w || !lastState?.dur || !e.isPrimary) return;
+  const x0 = e.clientX, y0 = e.clientY, p0 = posNow(), d = lastState.dur / 1000; let on = false;
+  const mv = ev => { const dx = ev.clientX - x0; if (ev.pointerId !== e.pointerId) return;
+    if (!on){ if (Math.abs(ev.clientY - y0) > 12 && Math.abs(ev.clientY - y0) > Math.abs(dx)) return end(); if (Math.abs(dx) < 7) return; on = true; longFired = true; npPull = null; w.setPointerCapture(e.pointerId); w.classList.add('drag'); }
+    scrub = {p: Math.max(0, Math.min(d - .5, p0 - dx / BARPX * BAR))}; };
+  const end = ev => { w.removeEventListener('pointermove', mv); w.removeEventListener('pointerup', end); w.removeEventListener('pointercancel', end); w.classList.remove('drag');
+    if (on && ev?.type === 'pointerup' && scrub){ const ms = Math.round(scrub.p * 1000); cmd('seek', String(ms)); lastState.at = ms; stateAt = performance.now(); } scrub = null; };
+  w.addEventListener('pointermove', mv); w.addEventListener('pointerup', end); w.addEventListener('pointercancel', end);
+});
+
+/* the sleep timer */
+function sleepSheet(){
+  const s = lastState || {}, on = s.sleepAt || s.sleepEnd, b = (v, l, sel) => `<button class="it" data-z="${v}">${ic('moon')}${l}${sel ? `<small>${sel}</small>` : ''}</button>`;
+  openSheet(`<h3>취침 타이머</h3>${[15, 30, 45, 60, 90].map(m => b(m, m + '분 뒤에 멈추기')).join('')}${b('end', '이 곡이 끝나면 멈추기', s.sleepEnd ? '켜짐' : '')}${on ? `<button class="it" data-z="0">${ic('x')}타이머 끄기<small>${s.sleepAt ? Math.max(1, Math.ceil((s.sleepAt - Date.now()) / 60000)) + '분 남음' : ''}</small></button>` : ''}`);
+  $('#sheet').onclick = e => { const x = e.target.closest('[data-z]'); if (!x) return; closeSheet(); const z = x.dataset.z; cmd('sleep', z); toast(z === '0' ? '취침 타이머를 껐어요' : z === 'end' ? '이 곡이 끝나면 멈춰요' : z + '분 뒤에 멈춰요'); };
+}
+// the cover: a long press opens the song menu, a sideways swipe goes to the next / previous song
+let cvSwipe = null, cvHold = 0;
+$('#np').addEventListener('pointerdown', e => { const c = e.target.closest('#np-stage .cv'); if (!c) return; cvSwipe = {x: e.clientX, y: e.clientY, c, moved: false}; clearTimeout(cvHold); cvHold = setTimeout(() => { if (!cvSwipe || cvSwipe.moved) return; cvSwipe = npPull = null; longFired = true; navigator.vibrate?.(12); npMenu(); }, 450); });
 $('#np').addEventListener('pointermove', e => { if (!cvSwipe) return; const dx = e.clientX - cvSwipe.x;
-  if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.clientY - cvSwipe.y)){ cvSwipe.moved = true; cvSwipe.c.style.transform = `translateX(${dx}px) rotate(${dx / 40}deg)`; cvSwipe.c.style.opacity = String(1 - Math.min(.6, Math.abs(dx) / 400)); } });
+  if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.clientY - cvSwipe.y)){ cvSwipe.moved = true; clearTimeout(cvHold); cvSwipe.c.style.transform = `translateX(${dx}px) rotate(${dx / 40}deg)`; cvSwipe.c.style.opacity = String(1 - Math.min(.6, Math.abs(dx) / 400)); } });
 ['pointerup', 'pointercancel'].forEach(t => $('#np').addEventListener(t, e => {
-  if (!cvSwipe) return; const {c, x, moved} = cvSwipe, dx = e.clientX - x; cvSwipe = null;
-  if (!moved){ if (t === 'pointerup') npMenu(); return; }
+  clearTimeout(cvHold); if (!cvSwipe) return; const {c, x, moved} = cvSwipe, dx = e.clientX - x; cvSwipe = null;
+  if (!moved) return;
   longFired = true;   // no tap after a swipe
   if (Math.abs(dx) > 80){ c.animate([{transform: c.style.transform, opacity: c.style.opacity}, {transform: `translateX(${dx > 0 ? 120 : -120}%)`, opacity: 0}], {duration: 180, easing: 'ease-in', fill: 'forwards'}); cmd(dx < 0 ? 'next' : 'prev');
     setTimeout(() => { if (c.isConnected){ c.getAnimations().forEach(x => x.cancel()); c.style.transform = ''; c.style.opacity = ''; } }, 600); }   // the same song starts again (first song, or the only one): the cover comes back
@@ -820,10 +882,10 @@ $('#np').addEventListener('pointermove', e => { if (!cvSwipe) return; const dx =
 }));
 // pulling the player down closes it; pulling the mini player up opens it
 let npPull = null;
-$('#np').addEventListener('pointerdown', e => { if (e.isPrimary && !e.target.closest('.seek,.stars.live')) npPull = {x: e.clientX, y: e.clientY, t: performance.now(), on: false, dy: 0}; });
+$('#np').addEventListener('pointerdown', e => { if (e.isPrimary && !e.target.closest('.stars.live')) npPull = {x: e.clientX, y: e.clientY, t: performance.now(), on: false, dy: 0}; });
 $('#np').addEventListener('pointermove', e => {
   const n = npPull; if (!n || !e.isPrimary) return; const dx = e.clientX - n.x, dy = e.clientY - n.y;
-  if (!n.on){ if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) || dy < -14){ npPull = null; return; } if (dy < 10 || dy < Math.abs(dx)) return; n.on = true; n.y += 10; cvSwipe = null; longFired = true; $('#np').style.transition = 'none'; }
+  if (!n.on){ if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) || dy < -14){ npPull = null; return; } if (dy < 10 || dy < Math.abs(dx)) return; n.on = true; n.y += 10; cvSwipe = null; clearTimeout(cvHold); longFired = true; $('#np').style.transition = 'none'; }
   n.dy = Math.max(0, e.clientY - n.y); $('#np').style.transform = `translateY(${n.dy}px)`; });
 ['pointerup', 'pointercancel'].forEach(t => $('#np').addEventListener(t, () => { const n = npPull; npPull = null; if (!n?.on) return;
   const el = $('#np'), quick = n.dy > 40 && n.dy / (performance.now() - n.t) > .55; el.offsetHeight; el.style.transition = ''; el.style.transform = '';
@@ -833,23 +895,38 @@ $('#mini').addEventListener('pointerdown', e => { miniY = e.clientY; });
 $('#mini').addEventListener('pointermove', e => { if (miniY != null && miniY - e.clientY > 22){ miniY = null; longFired = true; openNp(); } });
 ['pointerup', 'pointercancel'].forEach(t => $('#mini').addEventListener(t, () => { miniY = null; }));
 // the menu of the song that is playing
-function npMenu(){ const it = lastState?.item; if (it) trackSheet(it.k, true); }
+function npMenu(){
+  const it = lastState?.item; if (!it) return; const k = it.k, v = rating(k), b = (m, i, l) => `<button data-s="${m}">${ic(i)}<span>${l}</span></button>`;
+  openSheet(`<div class="ch">${cvHtml(playAlbumOf(it))}<div><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' · '))}</span><small class="one">${esc([lastState.dur ? fmt(lastState.dur / 1000) : '', quality(it)].filter(Boolean).join(' · '))}</small>${isEx(k) || !lib ? '' : starHtml(v, 's-card', 't:' + k)}</div></div>
+    <div class="g">${b('list', 'plus', '재생목록에 넣기')}${local.has(k) ? b('del', 'trash', '폰에서 지우기') : b('get', 'save', '폰에 받기')}${b('info', 'info', '곡 정보')}${b('lyrics', 'mic', '가사')}${b('artist', 'man', '아티스트')}${b('album', 'album', '앨범')}${b('folder', 'folder', '폴더')}${b('find', 'search', '가사 찾기')}</div>`, 'card');
+  $('#app').classList.add('card-open');
+  $('#sheet').onclick = e => { const x = e.target.closest('[data-s]'); if (!x) return; closeSheet(); const m = x.dataset.s; if (m === 'lyrics') openLy(); else if (m === 'find') lyrSearchSheet(); else trackDo(m, k, it); };
+}
 function infoSheet(k){
   const t = tracks.get(k), it = lastState?.item?.k === k ? lastState.item : t && itemOf(t);
   openSheet(`<h3>곡 정보</h3><div class="txt" style="line-height:1.9">제목 · ${esc(it?.t)}<br>아티스트 · ${esc(it?.ar || '-')}<br>앨범 · ${esc(it?.al || '-')}<br>길이 · ${fmt(t?.dur || it?.d)}<br>형식 · ${esc(extOf(k).toUpperCase())}<br>별점 · ${rating(k) || '없음'}<br>들은 횟수 · ${lib?.total[k] || 0}회<br>위치 · ${esc(k)}<br>${local.has(k) ? '폰에 있어요 (Music 폴더)' : 'PC에서 스트리밍해요'}</div>`);
 }
 
-/* lyrics: their own screen, with the player's buttons below */
+/* lyrics: their own screen, with the song, its place and the five tabs in one card below */
 let lyOpen = false, lyFrom = false;   // lyFrom: opened from the player, so closing goes back there
 function openLy(from = npOpen){
   const it = lastState?.item; if (!it) return;
   closeNp(); lyOpen = true; lyFrom = from; $('#app').classList.add('ly-open');
-  const a = albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv};
-  $('#lyv').innerHTML = `<div class="lh">${cvHtml(a)}<div><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' · '))}</span></div>${icb('lyMenu', 'more', '가사 메뉴')}${icb('lyBack', 'x', '닫기')}</div>
-    <div class="ly" id="ly"></div><div class="btm">${transport()}</div>`;
-  $('#lyv').hidden = false; paintTp($('#lyv')); getLyrics(it.k);
+  const a = playAlbumOf(it), sub = esc([it.ar, it.al].filter(Boolean).join(' · '));
+  if (!$('#lyv .bg')) $('#lyv').innerHTML = '<div class="bg"></div><div class="fr"></div>';
+  paintBack($('#lyv .bg'), a);
+  $('#lyv .fr').innerHTML = `<div class="lh">${cvHtml(a)}<div><b class="one">${esc(it.t)}</b><span class="one">${sub}</span><small class="one"></small></div><button class="mb" data-act="lyMenu" aria-label="가사 메뉴">${ic('more')}</button></div>
+    <div class="ly" id="ly"></div>
+    <div class="dk"><div class="mi"><button data-act="lyNp">${cvHtml(a)}<p><b class="one">${esc(it.t)}</b><span class="one">${sub}</span></p></button><button class="pp" data-act="toggle" aria-label="재생 / 일시정지"></button></div>
+      <div class="seek"><div class="tr2"><div class="fl"></div><i class="kn"><u></u></i></div></div>
+      <div class="nv">${Object.entries(TAB_IC).map(([t, [i, l]]) => `<button data-act="tab:${t}">${ic(i)}<span>${l}</span></button>`).join('')}</div></div>`;
+  $('#lyv').hidden = false; paintLyDock(); getLyrics(it.k); getWave(it.k).then(paintLyDock);
 }
-function closeLy(){ if (!lyOpen) return; lyOpen = false; $('#app').classList.remove('ly-open'); $('#lyv').hidden = true; $('#lyv').innerHTML = ''; }
+function paintLyDock(){
+  const s = lastState, it = s?.item, pp = $('#lyv .pp'); if (!pp || !it) return; setIcon(pp, s.playing || s.buffering ? 'pause' : 'play');
+  const t = s.err || [s.dur ? fmt(s.dur / 1000) : '', quality(it)].filter(Boolean).join(' · '), m = $('#lyv .lh small'); if (m.textContent !== t) m.textContent = t;
+}
+function closeLy(){ if (!lyOpen) return; lyOpen = false; $('#app').classList.remove('ly-open'); $('#lyv').hidden = true; $('#lyv .fr').innerHTML = ''; }
 function lyBack(){ const f = lyFrom; closeLy(); if (f) openNp(); }
 function lyMenu(){
   const r = npLyr, sync = r?.kind === 'synced';
@@ -880,14 +957,16 @@ function parseLrc(text){
   }
   return out.sort((p, q) => p.t - q.t);
 }
+// the language decides where a long line may break: Japanese between phrases, Korean and English between words
+const langOf = x => /[\u3040-\u30ff]/.test(x) ? 'ja' : /[가-힣]/.test(x) ? 'ko' : /[\u4e00-\u9fff]/.test(x) ? 'ja' : 'en';
 let lyIdx = -1, lyHold = 0;
 function drawLyrics(){
   const box = $('#ly'); if (!box) return; const r = npLyr; lyIdx = -1;
   if (!r) box.innerHTML = '<div class="msg">가사를 찾는 중…</div>';
-  else if (r.kind === 'none') box.innerHTML = `<div class="msg"><div>${r.offline ? 'PC에 연결되면 가사를 가져와요.' : '가사를 찾지 못했어요.<br><button class="lk" data-act="lyrSearch">가사 찾기</button>'}</div></div>`;
+  else if (r.kind === 'none') box.innerHTML = `<div class="msg"><div>${r.offline ? '<b>가사가 없어요</b><span>PC에 연결되면 가사를 가져와요</span>' : '<b>가사를 찾지 못했어요</b><span>다른 제목으로 직접 찾아볼 수 있어요</span><button class="lk" data-act="lyrSearch">가사 찾기</button>'}</div></div>`;
   else if (r.kind === 'inst') box.innerHTML = '<div class="msg">연주곡이라 가사가 없어요.</div>';
   else if (r.kind === 'plain') box.innerHTML = `<div class="plain">${esc(r.text)}</div>`;
-  else { box.innerHTML = '<div class="pad"></div>' + r.lines.map((l, n) => `<p data-n="${n}">${esc(l.x) || '♪'}</p>`).join('') + '<div class="pad"></div>'; lySync(true); }
+  else { box.innerHTML = '<div class="pad"></div>' + r.lines.map((l, n) => `<p data-n="${n}" lang="${langOf(l.x)}">${esc(l.x) || '♪'}</p>`).join('') + '<div class="pad"></div>'; lySync(true); }
 }
 function lySync(force){
   const r = npLyr, box = $('#ly'); if (!box || !r || r.kind !== 'synced') return;
@@ -902,23 +981,33 @@ function lySync(force){
 document.addEventListener('touchstart', e => { if (e.target.closest('#ly')) lyHold = Date.now() + 3500; }, {passive: true});
 // seeking: drag along the bar
 let seekDrag = null;
-['#np', '#lyv'].forEach(id => $(id).addEventListener('pointerdown', e => {
+$('#lyv').addEventListener('pointerdown', e => {
   const s = e.target.closest('.seek'); if (!s || !lastState?.dur) return;
-  const box = $(id); s.setPointerCapture(e.pointerId); s.classList.add('drag'); seekDrag = {f: 0};
-  const at = ev => { const r = s.getBoundingClientRect(), f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); seekDrag.f = f; s.querySelector('.fl').style.width = s.querySelector('.kn').style.left = f * 100 + '%'; box.querySelector('.at').textContent = fmt(f * lastState.dur / 1000); };
+  const tr = s.querySelector('.tr2'); s.setPointerCapture(e.pointerId); s.classList.add('drag'); seekDrag = {f: 0};
+  const at = ev => { const r = tr.getBoundingClientRect(), f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); seekDrag.f = f; s.querySelector('.fl').style.width = s.querySelector('.kn').style.left = f * 100 + '%'; s.querySelector('.kn u').textContent = fmt(f * lastState.dur / 1000); };
   at(e);
-  const mv = ev => at(ev), up = () => { s.removeEventListener('pointermove', mv); s.removeEventListener('pointerup', up); s.removeEventListener('pointercancel', up); s.classList.remove('drag');
-    const ms = Math.round(seekDrag.f * lastState.dur); cmd('seek', String(ms)); lastState.at = ms; stateAt = performance.now(); seekDrag = null; };
-  s.addEventListener('pointermove', mv); s.addEventListener('pointerup', up); s.addEventListener('pointercancel', up);
-}));
+  const up = ev => { s.removeEventListener('pointermove', at); s.removeEventListener('pointerup', up); s.removeEventListener('pointercancel', up); s.classList.remove('drag');
+    if (ev.type === 'pointerup'){ const ms = Math.round(seekDrag.f * lastState.dur); cmd('seek', String(ms)); lastState.at = ms; stateAt = performance.now(); } seekDrag = null; };
+  s.addEventListener('pointermove', at); s.addEventListener('pointerup', up); s.addEventListener('pointercancel', up);
+});
 
 /* ---------- sheets (menus at the bottom) ---------- */
 let sheetT = 0;
-function openSheet(html, kind){ $('#sheet').className = kind || ''; $('#sheet').innerHTML = (kind ? '' : '<div class="grab"></div>') + html; $('#sheet').hidden = $('#sheet-bg').hidden = false; $('#sheet').onclick = null;
+function openSheet(html, kind){ $('#app').classList.remove('card-open'); $('#sheet').className = kind || ''; $('#sheet').innerHTML = (kind ? '' : '<div class="grab"></div>') + html; $('#sheet').hidden = $('#sheet-bg').hidden = false; $('#sheet').onclick = null;
   // the tap that opened it must not count as a tap on it
   clearTimeout(sheetT); for (const x of ['#sheet', '#sheet-bg']) $(x).style.pointerEvents = 'none'; sheetT = setTimeout(() => { for (const x of ['#sheet', '#sheet-bg']) $(x).style.pointerEvents = ''; }, 120); }
-function closeSheet(){ if (moving === 'queue') moving = ''; $('#sheet').hidden = $('#sheet-bg').hidden = true; $('#sheet').innerHTML = ''; }
+function closeSheet(){ $('#app').classList.remove('card-open'); if (moving === 'queue') moving = ''; $('#sheet').hidden = $('#sheet-bg').hidden = true; $('#sheet').innerHTML = ''; }
 $('#sheet-bg').onclick = closeSheet;
+function trackDo(m, k, it){
+  const a = tracks.get(k)?.a || playAlbumOf(it);
+  if (m === 'list') lib && listPick([k]);
+  else if (m === 'get') download([k], it.t);
+  else if (m === 'del') removeLocal([k]);
+  else if (m === 'info') infoSheet(k);
+  else if (m === 'artist'){ closeNp(); closeLy(); openFind(it.ar || ''); }
+  else if (m === 'album'){ closeNp(); closeLy(); if (!(here().v === 'album' && here().k === a.k)) go({v: 'album', k: a.k}); }
+  else if (m === 'folder' && a.path){ closeNp(); closeLy(); const p = a.l ? a.path : a.path.slice(0, -1); if (tab !== 'lib') goTab('lib'); if (p.length) go({v: 'folder', path: p}); }
+}
 // a song's menu: ⋮, a long press, or the cover on the player
 function trackSheet(k, playing){
   const t = tracks.get(k), it = t ? itemOf(t) : lastState?.item?.k === k ? lastState.item : null; if (!it) return;
@@ -930,14 +1019,8 @@ function trackSheet(k, playing){
     ${b('album', 'album', '앨범 보기')}${playing ? b('folder', 'folder', '폴더 보기') + b('artist', 'search', '아티스트 찾기') : ''}${b('info', 'info', '곡 정보')}`);
   $('#sheet').onclick = e => { const x = e.target.closest('[data-s]'); if (!x) return; const m = x.dataset.s; closeSheet();
     if (m === 'next' || m === 'end'){ if (!lastState?.item){ playList([t]); return; } cmd(m === 'next' ? 'addNext' : 'addEnd', JSON.stringify([it])); toast(m === 'next' ? '다음에 재생해요' : '큐 끝에 넣었어요'); }
-    else if (m === 'list') lib && listPick([k]);
     else if (m === 'cut'){ op({t: 'listCut', id: inList.id, k}); const y = scrollY; render(); scrollTo(0, y); toast(`「${inList.name}」에서 뺐어요`); }
-    else if (m === 'get') download([k], it.t);
-    else if (m === 'del') removeLocal([k]);
-    else if (m === 'info') infoSheet(k);
-    else if (m === 'artist'){ closeNp(); closeLy(); openFind(it.ar || ''); }
-    else if (m === 'album'){ closeNp(); closeLy(); if (!(here().v === 'album' && here().k === a.k)) go({v: 'album', k: a.k}); }
-    else if (m === 'folder' && a.path){ closeNp(); closeLy(); const p = a.l ? a.path : a.path.slice(0, -1); if (tab !== 'lib') goTab('lib'); if (p.length) go({v: 'folder', path: p}); } };
+    else trackDo(m, k, it); };
 }
 function albumSheet(){
   const a = albumsByKey.get(here().k); if (!a) return; const n = a.tracks.filter(t => local.has(t.k)).length, ks = a.tracks.map(t => t.k), b = (m, i, l) => `<button class="it" data-s="${m}">${ic(i)}${l}</button>`;
@@ -994,6 +1077,7 @@ async function download(keys, name){
   const I = info(); if (!I.storage){ toast('설정에서 「모든 파일 접근」을 먼저 허용해 주세요', 3500); run('storagePerm').catch(() => {}); return; }
   dlBusy = true; $('#dl').hidden = false; $('#dl .t').textContent = `「${name}」 받을 준비 중…`; $('#dl .bar i').style.width = '0';
   try{ const r = (await run('download', {keys, name}));
+    if (!r.stopped && lib?.ver >= 3) (async () => { for (const k of keys) try{ await fetch('/pc/wave?k=' + encodeURIComponent(k)); }catch{} })();
     await loadLocal(); toast(r.stopped ? `멈췄어요 · ${r.got}곡 받음` : r.wanted ? `「${name}」 ${r.got}곡을 폰에 받았어요` : '이미 모두 폰에 있어요'); }
   catch(e){ toast(e.message, 4000); }
   dlBusy = false; $('#dl').hidden = true; render();
@@ -1021,6 +1105,8 @@ document.addEventListener('pointerdown', e => {
 document.addEventListener('pointermove', e => { if (longStart && Math.hypot(e.clientX - longStart[0], e.clientY - longStart[1]) > 10){ clearTimeout(longT); longStart = null; } });
 ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { clearTimeout(longT); longStart = null; }));
 document.addEventListener('contextmenu', e => e.preventDefault());
+// the click that comes from letting go after a long press or a drag counts for nothing, wherever it lands
+addEventListener('click', e => { if (longFired){ longFired = false; e.preventDefault(); e.stopPropagation(); } }, true);
 
 const ACTS = {
   back: () => back(),
@@ -1059,6 +1145,8 @@ const ACTS = {
   lyrics: () => openLy(),
   lyMenu: () => lyMenu(),
   lyBack: () => lyBack(),
+  lyNp: () => openNp(),
+  sleep: () => sleepSheet(),
   editPc: () => { setForm = true; setMsg = ''; render(); },
   cancelPc: () => { setForm = false; render(); },
   savePc: async () => { const host = $('#f-host').value.trim(), code = $('#f-code').value.replace(/\s/g, '');
