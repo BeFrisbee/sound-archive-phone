@@ -11,6 +11,7 @@ const P = {
   list: '<path d="M4 6h16M4 12h16M4 18h10"/>',
   gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
   grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/>',
+  grip: '<path d="M5 9.500h14M5 14.500h14"/>',
   right: '<path d="m9 6 6 6-6 6"/>',
   have: '<circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/><path d="m7.5 12.3 3 3 6-6.4" stroke="#12151F" stroke-width="2.4"/>',
   off: '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.5 4.5 0 0 0 7 18.500zM4 4l16 17"/>',
@@ -103,7 +104,23 @@ const isEx = k => exSet.has(k);
 let exSet = new Set();
 
 let pendingOps = [];
+const canEdit = () => lib?.ver >= 2;   // the PC app is new enough to take these changes (1.38.0)
+function putNextTo(keys, k, ref, after){
+  const from = keys.indexOf(k); if (from < 0 || k === ref || !keys.includes(ref)) return;
+  keys.splice(from, 1); keys.splice(keys.indexOf(ref) + (after ? 1 : 0), 0, k);
+}
+// the songs / albums with stars, best first; the same stars keep the order made on the PC or here
+function ratedKeys(al){
+  const bag = al ? lib.ra : lib.rt, pos = new Map(((al ? lib.aord : lib.ord) || []).map((k, n) => [k, n]));
+  const out = Object.keys(bag).filter(k => bag[k] > 0 && (al ? albumsByKey.has(k) && !albumsByKey.get(k).l : tracks.has(k) && !isEx(k)));
+  return out.sort((x, y) => bag[y] - bag[x] || (pos.get(x) ?? 1e9) - (pos.get(y) ?? 1e9) || x.localeCompare(y, 'ja', {numeric: true, sensitivity: 'base'}));
+}
 function applyOp(o){
+  const L = id => lib.lists.find(x => x.id === id || x.tmp && id === 'tmp:' + x.tmp);
+  if (o.t === 'order'){ const keys = ratedKeys(o.a); putNextTo(keys, o.k, o.ref, o.after); if (o.a) lib.aord = keys; else lib.ord = keys; return; }
+  if (o.t === 'listMove'){ const l = L(o.id); if (l) putNextTo(l.items, o.k, o.ref, o.after); return; }
+  if (o.t === 'listCut'){ const l = L(o.id), n = l ? l.items.indexOf(o.k) : -1; if (n >= 0) l.items.splice(n, 1); return; }
+  if (o.t === 'listName'){ const l = L(o.id); if (l) l.name = o.name; return; }
   if (o.t === 'rate'){ const bag = o.a ? lib.ra : lib.rt; if (o.v) bag[o.k] = o.v; else delete bag[o.k]; }
   else if (o.t === 'play'){ const d = lib.days[o.day] ||= {}; d[o.k] = (d[o.k] || 0) + (o.n || 1); lib.total[o.k] = (lib.total[o.k] || 0) + (o.n || 1); }
   else if (o.t === 'listAdd'){ const l = lib.lists.find(x => x.id === o.id); if (l) for (const k of o.keys) if (!l.items.includes(k)) l.items.push(k); }
@@ -117,6 +134,7 @@ let fingers = 0;
 ['touchstart', 'touchend', 'touchcancel'].forEach(t => document.addEventListener(t, e => { fingers = e.touches.length; }, {capture: true, passive: true}));
 async function loadLibrary(quiet){
   if (libLoading) return; libLoading = true;
+  const t0 = Date.now();
   try{
     const r = await fetch('/pc/library');
     const j = await r.json();
@@ -124,17 +142,20 @@ async function loadLibrary(quiet){
     else {
       libFrom = r.headers.get('X-From') || 'pc'; libWhy = decodeURIComponent(r.headers.get('X-Why') || '');
       await loadPending(); buildLib(j);
+      // changed here while the PC was answering: its answer may not have them yet
+      justNow = justNow.filter(o => o.at >= t0); for (const o of justNow) if (o.t !== 'listNew' || !lib.lists.some(l => l.name === o.name)) applyOp(o);
       if (libFrom === 'pc' && j.tagsLeft > 0) setTimeout(() => loadLibrary(true), 6000);   // the PC is still reading tags: ask again soon
     }
   }catch(e){ libFrom = 'none'; libWhy = e.message; }
   libLoading = false;
-  while (fingers) await new Promise(r => setTimeout(r, 120));   // a redraw under a finger would cut the swipe short
+  while (fingers || dnd || pz) await new Promise(r => setTimeout(r, 120));   // a redraw under a finger would cut the swipe short
   if (!quiet || lib) render();
 }
 
 // a change on the phone: shown at once, sent to the PC (kept until it arrives)
+let justNow = [];
 function op(o){
-  o.at = Date.now(); pendingOps.push(o); if (lib) applyOp(o);
+  o.at = Date.now(); justNow.push(o); pendingOps.push(o); if (lib) applyOp(o);
   if (SA) run('ops', [o]).catch(() => {});
 }
 function rate(k, v, album){ op({t: 'rate', k, v, a: album ? 1 : 0}); }
@@ -208,7 +229,9 @@ const moreBtn = k => `<button class="mo" data-more="${esc(k)}" aria-label="메�
 const have = `<i class="ok" role="img" aria-label="폰에 있음">${ic('have')}</i>`;
 const allHere = ts => ts.length > 0 && ts.every(t => local.has(t.k));
 // a song in a list
-const songRow = (t, {ctx = 'album', lead = '', end = null, name} = {}) => `<div class="row${nowKey() === t.k ? ' now' : ''}" role="button" data-play="${esc(t.k)}" data-ctx="${ctx}" data-long="track">${lead}${cvHtml(t.a)}<p><b class="one">${name || esc(t.t)}</b><span class="one">${esc([t.ar, t.a.t].filter(Boolean).join(' · '))}</span></p>${end ?? rowStars(t.k) + moreBtn(t.k)}</div>`;
+// out of reach of the PC, what is not on the phone is shown faintly
+const away = (...ts) => libFrom === 'cache' && !ts.some(t => local.has(t.k)) ? ' away' : '';
+const songRow = (t, {ctx = 'album', lead = '', end = null, name, mv = ''} = {}) => `<div class="row${nowKey() === t.k ? ' now' : ''}${away(t)}" role="button" ${mv} data-play="${esc(t.k)}" data-ctx="${ctx}" data-long="track">${lead}${cvHtml(t.a)}<p><b class="one">${name || esc(t.t)}</b><span class="one">${esc([t.ar, t.a.t].filter(Boolean).join(' · '))}</span></p>${end ?? rowStars(t.k) + moreBtn(t.k)}</div>`;
 const noLib = () => {
   if ((libLoading || !libFrom) && !lib) return '<div class="spin"></div>';
   if (!info().configured) return `<p class="empty">PC와 아직 연결되지 않았어요.<br>설정에서 PC 주소와 연결 코드를 넣어 주세요.<br><br><button class="btn p" data-act="tab:set">설정 열기</button></p>`;
@@ -237,7 +260,7 @@ function agoText(day){
   return d <= 0 ? '오늘' : d === 1 ? '어제' : d < 7 ? d + '일 전' : d < 14 ? '지난주' : Math.floor(d / 7) + '주 전';
 }
 const VIEWS = {};
-const albCard = (a, sub) => `<button class="card" data-album="${esc(a.k)}"><span class="cw">${cvHtml(a)}${allHere(a.tracks) ? have : ''}</span><b class="one">${esc(a.l ? a.t + ' 개별곡' : a.t)}</b><span class="one">${esc(sub)}</span></button>`;
+const albCard = (a, sub) => `<button class="card${away(...a.tracks)}" data-album="${esc(a.k)}"><span class="cw">${cvHtml(a)}${allHere(a.tracks) ? have : ''}</span><b class="one">${esc(a.l ? a.t + ' 개별곡' : a.t)}</b><span class="one">${esc(sub)}</span></button>`;
 VIEWS.home = () => {
   const off = libFrom === 'cache', st = libFrom === 'pc' ? ['on', '<u></u>PC 연결됨'] : off ? ['off', ic('off') + '오프라인'] : libLoading || !libFrom ? ['', '연결하는 중…'] : ['off', ic('off') + '연결 안 됨'];
   let h = `<div class="hd1"><img src="web/icon.png" alt=""><h1><b>Sound</b> Archive</h1><button class="st ${st[0]}" data-act="${libFrom === 'pc' || !info().configured ? 'tab:set' : 'reload'}">${st[1]}</button></div>`;
@@ -254,27 +277,22 @@ VIEWS.home = () => {
     if (ls2.length) h += `<div class="sec"><b>재생목록</b><button class="lk" data-act="tab:lists">모두 보기</button></div><div class="rows sm">${ls2.map(([l, n]) => `<button class="row" data-list="${esc(l.id)}">${cvHtml(l.items.map(k => tracks.get(k)).find(Boolean)?.a)}<p><b class="one">${esc(l.name)}</b><span>${n === l.items.length ? `${n}곡 모두 폰에 있어요` : `${l.items.length}곡 중 ${n}곡이 폰에 있어요`}</span></p></button>`).join('')}</div>`;
   } else {
     const rec = recentAlbums(20);
-    if (rec.length) h += `<div class="sec"><b>최근 들은 앨범</b><button class="lk" data-act="recent">전체</button></div><div class="car">${rec.map(([a, d]) => albCard(a, a.ar || agoText(d))).join('')}</div>`;
+    if (rec.length) h += `<div class="sec"><b>최근 들은 앨범</b></div><div class="car">${rec.map(([a, d]) => albCard(a, a.ar || agoText(d))).join('')}</div>`;
   }
   // a tap picks the ranking; a swipe goes through its periods
   const kind = RANKS[homeRank][0];
-  h += rankTabs(homeRank) + `<div class="pad">${perRow(kind)}</div><div class="pgs" id="pgs">${(byPer(kind) ? PERS.map(p => p[0]) : [rankPer]).map(per => `<div class="pg">${rankRows(kind, rankItems(kind, per, off).slice(0, 5), off, false, per)}</div>`).join('')}</div>`;
+  h += rankTabs(homeRank) + `<div class="pad">${perRow(kind)}</div><div class="pgs" id="pgs">${(byPer(kind) ? PERS.map(p => p[0]) : [rankPer]).map(per => `<div class="pg">${rankRows(kind, rankItems(kind, per, off).slice(0, 10), off, false, per)}</div>`).join('')}</div>`;
   return h;
 };
 const todayOn = () => !!today && nowKey() === today.k && !!(lastState.playing || lastState.buffering);
-VIEWS.recent = () => {
-  const h = backLink('홈') + headBig('최근 들은 앨범'); if (!lib) return h + noLib();
-  return h + `<div class="grid">${recentAlbums(60).map(([a, d]) => albCard(a, agoText(d))).join('')}</div>`;
-};
-
 /* ---------- ranking: the same four as on the PC ---------- */
 const RANKS = [['songs', '많이 들은 곡'], ['albums', '많이 들은 앨범'], ['rated', '곡 별점'], ['arated', '앨범 별점']];
 const PERS = [['day', '오늘'], ['week', '이번 주'], ['month', '이번 달'], ['all', '전체 기간']];
 let homeRank = 0, rankPer = pref('rankPer', 'week');
 function rankItems(kind, per, onlyHere){
   let out;
-  if (kind === 'rated') out = Object.entries(lib.rt).filter(([k, v]) => v > 0 && tracks.has(k) && !isEx(k)).map(([k, v]) => ({t: tracks.get(k), v, n: lib.total[k] || 0})).sort((x, y) => y.v - x.v || y.n - x.n);
-  else if (kind === 'arated') out = Object.entries(lib.ra).filter(([k, v]) => v > 0 && albumsByKey.has(k) && !albumsByKey.get(k).l).map(([k, v]) => ({a: albumsByKey.get(k), v})).sort((x, y) => y.v - x.v || x.a.t.localeCompare(y.a.t, 'ko'));
+  if (kind === 'rated') out = ratedKeys(false).map(k => ({t: tracks.get(k), v: lib.rt[k]}));
+  else if (kind === 'arated') out = ratedKeys(true).map(k => ({a: albumsByKey.get(k), v: lib.ra[k]}));
   else {
     const c = per === 'all' ? new Map(Object.entries(lib.total).filter(([k]) => tracks.has(k))) : weekCounts({day: 1, week: 7, month: 30}[per]);
     if (kind === 'songs') out = [...c].map(([k, n]) => ({t: tracks.get(k), n}));
@@ -286,11 +304,11 @@ function rankItems(kind, per, onlyHere){
 }
 const rankTabs = n => `<div class="tabs rkt">${RANKS.map(([, l], x) => `<button data-rank="${x}" class="${x === n ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 const byPer = kind => kind === 'songs' || kind === 'albums';
-const perRow = kind => `<div class="per">${byPer(kind) ? PERS.map(([p, l]) => `<button data-per="${p}" class="${p === rankPer ? 'on' : ''}">${l}</button>`).join('') : '<span>별점이 높은 순서</span>'}</div>`;
+const perRow = kind => `<div class="per">${byPer(kind) ? PERS.map(([p, l]) => `<button data-per="${p}" class="${p === rankPer ? 'on' : ''}">${l}</button>`).join('') : `<span>별점이 높은 순서${canEdit() ? ' · 같은 별점은 꾹 눌러서 옮겨요' : ''}</span>`}</div>`;
 function rankRows(kind, list, onlyHere, whole, per = rankPer){
   if (!list.length) return `<p class="empty">${onlyHere ? '폰에 있는 것 중에는 아직 없어요.' : kind === 'rated' ? '별점을 매긴 곡이 아직 없어요.' : kind === 'arated' ? '별점을 매긴 앨범이 아직 없어요.' : per === 'all' ? '들은 기록이 아직 없어요.' : per === 'day' ? '오늘은 들은 곡이 아직 없어요.' : `${PERS.find(p => p[0] === per)[1]}에는 들은 곡이 아직 없어요.`}</p>`;
-  return `<div class="rows sm" data-rk="${kind}">${list.map((x, n) => { const lead = `<i class="rk${n < 3 ? ' f' : ''}">${n + 1}</i>`, end = x.v ? `<span class="rs">${starHtml(x.v, 's-sm')}</span>` : `<em class="cnt">${x.n}회</em>`;
-    return x.t ? songRow(x.t, {ctx: 'rank', lead, end}) : `<button class="row" data-album="${esc(x.a.k)}">${lead}${cvHtml(x.a)}<p><b class="one">${esc(x.a.l ? x.a.t + ' 개별곡' : x.a.t)}</b><span class="one">${esc(x.a.ar || '')}</span></p>${end}</button>`; }).join('')}</div>`
+  return `<div class="rows sm" data-rk="${kind}"${canEdit() && !byPer(kind) ? ` data-dnd="${kind}"` : ''}>${list.map((x, n) => { const mv = byPer(kind) ? '' : `data-mv="${esc(x.t ? x.t.k : x.a.k)}" data-g="${x.v}"`, lead = `<i class="rk${n < 3 ? ' f' : ''}">${n + 1}</i>`, end = x.v ? `<span class="rs">${starHtml(x.v, 's-sm')}</span>` : `<em class="cnt">${x.n}회</em>`;
+    return x.t ? songRow(x.t, {ctx: 'rank', lead, end, mv}) : `<button class="row${away(...x.a.tracks)}" data-album="${esc(x.a.k)}" ${mv}>${lead}${cvHtml(x.a)}<p><b class="one">${esc(x.a.l ? x.a.t + ' 개별곡' : x.a.t)}</b><span class="one">${esc(x.a.ar || '')}</span></p>${end}</button>`; }).join('')}</div>`
     + (whole ? '' : `<button class="all" data-act="rank">전체 순위 보기${ic('right')}</button>`);
 }
 VIEWS.rank = v => {
@@ -343,7 +361,7 @@ const metaText = (nt, dur) => `${nt}곡${dur ? ' · ' + fmt(dur) : ''}`;
 function albumItem(a){
   const dur = a.tracks.reduce((x, t) => x + (t.dur || 0), 0), n = a.tracks.filter(t => local.has(t.k)).length;
   return {key: 'a:' + a.k, attr: `data-album="${esc(a.k)}"`, a, t: a.l ? a.t + ' 개별곡' : a.t, s: [a.ar || (a.path.length > 1 ? a.path[a.path.length - 2] : ''), n && n < a.tracks.length ? n + '곡 폰에 있음' : ''].filter(Boolean).join(' · '),
-    m: metaText(a.tracks.length, dur), phone: n === a.tracks.length};
+    m: metaText(a.tracks.length, dur), phone: n === a.tracks.length, cls: away(...a.tracks)};
 }
 // a folder's contents: sub-folders and the albums right in it (a folder holding just one album opens that album)
 function nodeItems(n, withOwn){
@@ -352,7 +370,7 @@ function nodeItems(n, withOwn){
   return kids.map(c => { const {as, nt, dur} = folderInfo(c), single = !c.kids.size && c.albums.length === 1 && !c.loose;
     if (single) return {...albumItem(c.albums[0]), t: c.name, key: 'a:' + c.albums[0].k};
     return {key: 'f:' + c.path.join('/'), attr: `data-folder="${esc(c.path.join('/'))}"`, a: nodeCover(c), t: c.name, s: folderSub(as),
-      m: metaText(nt, dur), dir: true, phone: as.every(a => allHere(a.tracks))}; });
+      m: metaText(nt, dur), dir: true, phone: as.every(a => allHere(a.tracks)), cls: away(...as.flatMap(a => a.tracks))}; });
 }
 function folderSub(as){
   const al = as.filter(a => !a.l), on = al.filter(a => a.tracks.some(t => local.has(t.k))).length, all = al.length && as.every(a => allHere(a.tracks));
@@ -360,7 +378,7 @@ function folderSub(as){
 }
 function layHtml(items, mode){
   const lv = levelOf(mode);
-  return `<div class="lay l${lv}" data-lay="${mode}">${items.map(x => `<button class="it" data-key="${esc(x.key)}" ${x.attr}>${cvHtml(x.a)}<b class="t one">${esc(x.t)}</b><span class="s one">${esc(x.s)}</span><small class="m">${x.m}</small><span class="k">${x.phone ? have : ''}${x.dir ? `<i class="ch">${ic('right')}</i>` : ''}</span></button>`).join('')}</div>`;
+  return `<div class="lay l${lv}" data-lay="${mode}">${items.map(x => `<button class="it${x.cls || ''}" data-key="${esc(x.key)}" ${x.attr}>${cvHtml(x.a)}<b class="t one">${esc(x.t)}</b><span class="s one">${esc(x.s)}</span><small class="m">${x.m}</small><span class="k">${x.phone ? have : ''}${x.dir ? `<i class="ch">${ic('right')}</i>` : ''}</span></button>`).join('')}</div>`;
 }
 VIEWS.folder = v => {
   const n = lib && nodeAt(v.path);
@@ -372,41 +390,134 @@ VIEWS.folder = v => {
   return h;
 };
 
-// pinch: spread two fingers for bigger covers, pinch them together for more on the screen
-let pinch = null;
+// pinch: spread two fingers for bigger covers, pinch them together for more on the screen.
+// The covers follow the fingers from one arrangement to the next, and finish by themselves when the fingers leave.
+const PZ = Math.log(1.55);   // how far the fingers go for one step
+let pinch = null, pz = null, pzRun = 0;
+const fingerGap = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
 document.addEventListener('touchstart', e => {
-  if (e.touches.length !== 2) return;
+  if (e.touches.length !== 2 || dnd || !$('#sheet').hidden || npOpen || lyOpen) return;
   const lay = document.querySelector('#view .lay'); if (!lay) return;
-  const [p, q] = e.touches; pinch = {d: Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY), y: (p.clientY + q.clientY) / 2, mode: lay.dataset.lay};
+  if (pz) pzEnd(pz.p > .5, true);   // the last one is still finishing
+  const [a, b] = e.touches; pinch = {d: fingerGap(e), now: 0, x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, mode: lay.dataset.lay, raf: 0};
   swipe = null; clearTimeout(longT);
 }, {passive: true});
 document.addEventListener('touchmove', e => {
   if (!pinch || e.touches.length !== 2) return;
-  e.preventDefault();
-  const [p, q] = e.touches, d = Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY), r = d / pinch.d;
-  if (r > 1.35 || r < 0.74){ const lv = levelOf(pinch.mode), nx = Math.max(0, Math.min(LEVELS - 1, lv + (r > 1 ? 1 : -1)));
-    pinch.d = d; if (nx !== lv) relayout(pinch.mode, nx, pinch.y); }
+  if (e.cancelable) e.preventDefault();
+  pinch.now = fingerGap(e); pinch.raf ||= requestAnimationFrame(pzFrame);
 }, {passive: false});
-document.addEventListener('touchend', e => { if (e.touches.length < 2) pinch = pinch && e.touches.length ? pinch : null; }, {passive: true});
-// the covers glide from where they were to where they are now; the item under the fingers stays in place
-function relayout(mode, lv, anchorY){
-  const lay = document.querySelector('#view .lay'); if (!lay) return;
-  const items = [...lay.querySelectorAll('.it')];
-  let anchor = items.find(x => { const r = x.getBoundingClientRect(); return r.bottom >= anchorY; }) || items[0];
-  const anchorTop = anchor?.getBoundingClientRect().top;
-  const before = new Map(items.map(x => [x.dataset.key, x.querySelector('.cv').getBoundingClientRect()]));
-  setPref('lay.' + mode, lv);
-  lay.className = 'lay l' + lv;
-  if (anchor) scrollBy(0, anchor.getBoundingClientRect().top - anchorTop);
-  for (const x of items){
-    const cv = x.querySelector('.cv'), o = before.get(x.dataset.key), n = cv.getBoundingClientRect();
-    if (!o || !n.width) continue;
-    if (o.bottom < -200 && n.bottom < -200 || o.top > innerHeight + 200 && n.top > innerHeight + 200) continue;
-    cv.animate([{transformOrigin: '0 0', transform: `translate(${o.left - n.left}px, ${o.top - n.top}px) scale(${o.width / n.width})`}, {transformOrigin: '0 0', transform: 'none'}], {duration: 300, easing: 'cubic-bezier(.2,.75,.25,1)'});
-    x.querySelectorAll('.t,.s,.m,.k').forEach(t => t.animate([{opacity: 0}, {opacity: 1}], {duration: 260, delay: 60, easing: 'ease-out', fill: 'backwards'}));
-  }
-  navigator.vibrate?.(8);
+['touchend', 'touchcancel'].forEach(t => document.addEventListener(t, e => {
+  if (!pinch || e.touches.length > 1) return;
+  if (pinch.raf){ cancelAnimationFrame(pinch.raf); pzFrame(); }
+  pinch = null; longFired = true; if (pz) pzEnd(pz.p > .35);
+}, {passive: true}));
+function pzFrame(){
+  if (!pinch) return; pinch.raf = 0;
+  let q = Math.log(pinch.now / pinch.d) / PZ;   // + bigger, - smaller; 1 is one step
+  if (pz && Math.sign(q) !== pz.dir && Math.abs(q) > .02) pzEnd(false, true);
+  if (pz && pz.dir * q >= 1){ const d = pz.dir; pzEnd(true, true); pinch.d *= Math.exp(d * PZ); q -= d; }
+  if (!pz){ if (Math.abs(q) < .04) return; const lv = levelOf(pinch.mode) + Math.sign(q); if (lv < 0 || lv >= LEVELS){ pinch.d = pinch.now; return; } pzStart(lv, Math.sign(q)); }
+  if (pz) pzPaint(Math.max(0, Math.min(1, pz.dir * q)));
 }
+// lays the list out the new way at once and holds everything that can be seen where it was; pzPaint then moves it over
+function pzStart(lv, dir){
+  const view = $('#view'), lay = view.querySelector('.lay'); if (!lay) return;
+  const items = [...lay.children], cvs = items.map(x => x.firstElementChild), rect = x => x.getBoundingClientRect(), vh = innerHeight, seen = (r, m = 60) => r.bottom > -m && r.top < vh + m;
+  const sibs = [...view.children].filter(x => x !== lay), sa = sibs.map(rect), a = cvs.map(rect), y0 = scrollY, was = lay.className, from = levelOf(pinch.mode);
+  // rows to rows: each cover moves by itself. Where the number of columns changes, both arrangements grow or shrink around the album under the fingers and one fades into the other
+  const mix = from > 2 || lv > 2, far = mix ? vh * .5 : 60;
+  const ghost = document.createElement('div'); ghost.className = was + ' gh';
+  let anchor = 0, best = 1e9;
+  a.forEach((r, n) => { if (!seen(r)) return; const d = Math.hypot(r.left + r.width / 2 - pinch.x, r.top + r.height / 2 - pinch.y); if (d < best){ best = d; anchor = n; } });
+  const boxes = a.map((r, n) => seen(r, far) ? rect(items[n]) : null), old = [];
+  boxes.forEach((r, n) => { if (!r) return; const c = items[n].cloneNode(true); if (!mix) c.firstElementChild.replaceChildren(); else { const i = c.querySelector('img'); if (i){ i.loading = 'eager'; i.decoding = 'sync'; } old.push({el: c, x: r.left - a[anchor].left, y: r.top - a[anchor].top}); } c.style.cssText = `position:absolute;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`; ghost.append(c); });
+  lay.className = 'lay l' + lv;
+  const m = rect(cvs[anchor]); scrollTo(0, scrollY + m.top + m.height / 2 - a[anchor].top - a[anchor].height / 2);
+  const sb = sibs.map(rect), b = cvs.map(rect), set = [];
+  if (mix){ ghost.classList.add('mix'); const ib = items.map(rect); ib.forEach((r, n) => { if (seen(b[n], far)) set.push({el: items[n], x: r.left - b[anchor].left, y: r.top - b[anchor].top, l: r.left, t: r.top}); }); old.forEach((o, n) => { o.l = parseFloat(o.el.style.left); o.t = parseFloat(o.el.style.top); }); }
+  else cvs.forEach((cv, n) => { if ((seen(a[n]) || seen(b[n])) && b[n].width) set.push({cv, a: a[n], b: b[n], tx: [...items[n].children].slice(1)}); });
+  view.append(ghost);
+  pz = {mix, old, A: a[anchor], B: b[anchor], lay, was, lv, dir, y0, set, ghost, sibs: sibs.map((x, n) => ({x, dy: sa[n].top - sb[n].top})), mode: pinch.mode, p: 0};
+  if (mix) for (const o of [...set, ...old]) o.f = o.el.classList.contains('away');
+  if (mix) view.insertBefore(ghost, lay);   // the new one comes in over the old one
+  for (const o of mix ? [...set, ...old] : []){ o.el.style.transformOrigin = '0 0'; o.el.style.willChange = 'transform,opacity'; }
+  if (!mix) for (const o of set){ o.cv.style.transformOrigin = '0 0'; o.cv.style.willChange = 'transform'; }
+}
+function pzPaint(p){
+  const z = pz, q = 1 - p; z.p = p;
+  if (z.mix){
+    const w = z.A.width + (z.B.width - z.A.width) * p, ax = z.A.left * q + z.B.left * p, ay = z.A.top * q + z.B.top * p, sn = w / z.B.width, so = w / z.A.width;
+    const k = Math.max(0, Math.min(1, (p - .25) / .35)), on = k * k * (3 - 2 * k), oo = 1 - on;   // one arrangement at a time for most of the way
+    for (const o of z.set){ o.el.style.transform = `translate3d(${ax + o.x * sn - o.l}px,${ay + o.y * sn - o.t}px,0) scale(${sn})`; o.el.style.opacity = o.f ? String(on * .42) : on; }
+    for (const o of z.old){ o.el.style.transform = `translate3d(${ax + o.x * so - o.l}px,${ay + o.y * so - o.t}px,0) scale(${so})`; o.el.style.opacity = o.f ? String(oo * .42) : oo; }
+  } else for (const {cv, a, b, tx} of z.set){
+    cv.style.transform = `translate3d(${(a.left - b.left) * q}px,${(a.top - b.top) * q}px,0) scale(${(b.width + (a.width - b.width) * q) / b.width})`;
+    const o = String(Math.max(0, (p - .2) / .5)); for (const t of tx) t.style.opacity = o;
+  }
+  for (const {x, dy} of z.sibs) if (dy) x.style.transform = `translateY(${dy * q}px)`;
+  if (!z.mix) z.ghost.style.opacity = String(Math.max(0, 1 - p * 2));
+}
+function pzEnd(go, now){
+  cancelAnimationFrame(pzRun);
+  const z = pz, done = () => {
+    if (z.mix) for (const o of z.set) o.el.style.transform = o.el.style.transformOrigin = o.el.style.willChange = o.el.style.opacity = '';
+    else for (const {cv, tx} of z.set){ cv.style.transform = cv.style.transformOrigin = cv.style.willChange = ''; for (const t of tx) t.style.opacity = ''; }
+    for (const {x} of z.sibs) x.style.transform = '';
+    z.ghost.remove(); pz = null;
+    if (go){ setPref('lay.' + z.mode, z.lv); navigator.vibrate?.(8); } else { z.lay.className = z.was; scrollTo(0, z.y0); } };
+  if (now || !z.lay.isConnected) return done();
+  const from = z.p, to = go ? 1 : 0, ms = 90 + 170 * Math.abs(to - from), t0 = performance.now();
+  const step = t => { if (pz !== z) return; const k = Math.min(1, Math.max(0, (t - t0) / ms)); pzPaint(from + (to - from) * (1 - (1 - k) ** 3)); if (k < 1) pzRun = requestAnimationFrame(step); else done(); };
+  pzRun = requestAnimationFrame(step);
+}
+
+// hold a row and drag it: the order of songs with the same stars, a playlist, the queue
+let dnd = null;
+function dndStart(row, y){
+  const box = row.closest('[data-dnd]'); if (!box || dnd) return false;
+  const all = [...box.children].filter(x => x.dataset.mv != null), rows = all.filter(x => x.dataset.g === row.dataset.g), from = rows.indexOf(row);
+  const sc = row.closest('#sheet') || document.scrollingElement, tops = rows.map(x => x.offsetTop);
+  dnd = {box, row, rows, from, to: from, tops, h: row.offsetHeight, y0: y, y, sc, s0: sc.scrollTop, moved: false, kind: box.dataset.dnd};
+  swipe = null; longFired = true; row.classList.add('lift'); box.classList.add('dragging'); navigator.vibrate?.(12);
+  dnd.raf = requestAnimationFrame(dndRoll);
+  return true;
+}
+function dndPaint(){
+  const d = dnd, n = d.rows.length; let dy = d.y - d.y0 + d.sc.scrollTop - d.s0;
+  if (Math.abs(d.y - d.y0) > 6) d.moved = true; if (!d.moved) return;
+  dy = Math.max(d.tops[0] - d.tops[d.from], Math.min(d.tops[n - 1] - d.tops[d.from], dy));
+  d.row.style.transform = `translateY(${dy}px) scale(1.02)`;
+  const mid = d.tops[d.from] + dy; let to = 0; for (let k = 1; k < n; k++) if (Math.abs(d.tops[k] - mid) < Math.abs(d.tops[to] - mid)) to = k;
+  if (to === d.to) return; d.to = to; navigator.vibrate?.(4);
+  d.rows.forEach((x, k) => { if (k === d.from) return; const s = k > d.from && k <= to ? -1 : k < d.from && k >= to ? 1 : 0; x.style.transform = s ? `translateY(${s * d.h}px)` : ''; });
+}
+// near the top or the bottom the list rolls on by itself
+function dndRoll(){
+  const d = dnd; if (!d || d.end) return;
+  const sheet = d.sc.id === 'sheet', top = sheet ? d.sc.getBoundingClientRect().top + 60 : 90, bot = sheet ? innerHeight - 70 : $('#dock').getBoundingClientRect().top - 30;
+  const v = d.y < top ? -(top - d.y) : d.y > bot ? d.y - bot : 0;
+  if (v && d.moved){ d.sc.scrollTop += Math.max(-13, Math.min(13, v / 5)); dndPaint(); }
+  d.raf = requestAnimationFrame(dndRoll);
+}
+function dndEnd(ok){
+  const d = dnd; if (!d || d.end) return; d.end = true; cancelAnimationFrame(d.raf);
+  const to = ok ? d.to : d.from; if (!ok) d.rows.forEach(x => { if (x !== d.row) x.style.transform = ''; });
+  d.row.style.transition = 'transform .16s cubic-bezier(.2,.75,.25,1)'; d.row.style.transform = d.moved ? `translateY(${d.tops[to] - d.tops[d.from]}px)` : '';
+  setTimeout(() => {
+    dnd = null; d.box.classList.remove('dragging'); d.row.classList.remove('lift'); d.row.style.transition = ''; d.rows.forEach(x => x.style.transform = '');
+    if (!d.moved){ if (ok && d.row.dataset.play) trackSheet(d.row.dataset.play); return; }
+    if (to === d.from) return;
+    const k = d.row.dataset.mv, ref = d.rows[to].dataset.mv, after = to > d.from ? 1 : 0;
+    if (d.kind === 'queue'){ cmd('move', k + ',' + ref); const y = d.sc.scrollTop, r = d.rows[to]; if (after) r.after(d.row); else r.before(d.row); setTimeout(() => { if (d.box.isConnected && !dnd) queueSheet(y); }, 180); return; }
+    if (d.kind === 'list') op({t: 'listMove', id: here().id, k, ref, after}); else op({t: 'order', a: d.kind === 'arated' ? 1 : 0, k, ref, after});
+    const y = scrollY; render(); scrollTo(0, y);
+  }, d.moved ? 165 : 0);
+}
+document.addEventListener('touchstart', e => { const g = e.touches.length === 1 && e.target.closest('.grip'); if (g){ clearTimeout(longT); dndStart(g.closest('[data-mv]'), e.touches[0].clientY); } else if (dnd && e.touches.length > 1) dndEnd(false); }, {passive: true});
+document.addEventListener('touchmove', e => { if (!dnd) return; if (e.cancelable) e.preventDefault(); if (dnd.end) return; dnd.y = e.touches[0].clientY; dndPaint(); }, {passive: false});
+document.addEventListener('touchend', () => dndEnd(true), {passive: true});
+document.addEventListener('touchcancel', () => dndEnd(false), {passive: true});
 
 // swipe the library left / right: 폴더 ↔ 모든 앨범 ↔ 폰에 있는
 let swipe = null;
@@ -444,7 +555,8 @@ async function needTags(k){
 }
 function trackList(a, disc){
   const list = disc == null ? a.tracks : a.tracks.filter(t => (t.disc || 1) === disc);
-  return `<div class="tracks">${list.map((t, i) => `<div class="tr${nowKey() === t.k ? ' now' : ''}" role="button" data-play="${esc(t.k)}" data-ctx="album" data-long="track"><em>${t.no || i + 1}</em><p><b class="one">${esc(t.t)}</b><span class="one">${local.has(t.k) ? have : ''}${esc([t.dur ? fmt(t.dur) : '', t.ar && t.ar !== a.ar ? t.ar : ''].filter(Boolean).join(' · '))}</span></p>${rowStars(t.k)}${moreBtn(t.k)}</div>`).join('')}</div>`;
+  const some = !allHere(a.tracks);   // the whole album on the phone is said once, above
+  return `<div class="tracks">${list.map((t, i) => `<div class="tr${nowKey() === t.k ? ' now' : ''}${away(t)}" role="button" data-play="${esc(t.k)}" data-ctx="album" data-long="track"><em>${t.no || i + 1}</em><p><b class="one">${esc(t.t)}</b><span class="one">${some && local.has(t.k) ? have : ''}${esc([t.dur ? fmt(t.dur) : '', t.ar && t.ar !== a.ar ? t.ar : ''].filter(Boolean).join(' · '))}</span></p>${rowStars(t.k)}${moreBtn(t.k)}</div>`).join('')}</div>`;
 }
 VIEWS.album = v => {
   const a = lib && albumsByKey.get(v.k);
@@ -470,7 +582,7 @@ function searchHtml(q){
   const as = lib.albums.filter(a => norm(a.k).includes(n) || norm(a.t).includes(n) || norm(a.ar).includes(n)).slice(0, 30);
   const ts = []; for (const t of tracks.values()){ if (norm(t.t).includes(n) || norm(t.ar).includes(n)) ts.push(t); if (ts.length >= 60) break; }
   if (!as.length && !ts.length) return `<p class="empty">「${esc(q)}」에 맞는 게 없어요.</p>`;
-  return (as.length ? `<div class="sec"><b>앨범</b><small>${as.length}${as.length >= 30 ? '장 넘게' : '장'}</small></div><div class="rows">${as.map(a => `<div class="row" role="button" data-album="${esc(a.k)}">${cvHtml(a)}<p><b class="one">${markQ(a.l ? a.t + ' 개별곡' : a.t, q)}</b><span class="one">${esc([a.ar, a.tracks.length + '곡'].filter(Boolean).join(' · '))}</span></p><button class="mo pl" data-playalb="${esc(a.k)}" aria-label="재생">${icf('play')}</button></div>`).join('')}</div>` : '')
+  return (as.length ? `<div class="sec"><b>앨범</b><small>${as.length}${as.length >= 30 ? '장 넘게' : '장'}</small></div><div class="rows">${as.map(a => `<div class="row${away(...a.tracks)}" role="button" data-album="${esc(a.k)}">${cvHtml(a)}<p><b class="one">${markQ(a.l ? a.t + ' 개별곡' : a.t, q)}</b><span class="one">${esc([a.ar, a.tracks.length + '곡'].filter(Boolean).join(' · '))}</span></p><button class="mo pl" data-playalb="${esc(a.k)}" aria-label="재생">${icf('play')}</button></div>`).join('')}</div>` : '')
     + (ts.length ? `<div class="sec"><b>곡</b><small>${ts.length}${ts.length >= 60 ? '곡 넘게' : '곡'}</small></div><div class="rows">${ts.map(t => songRow(t, {name: markQ(t.t, q)})).join('')}</div>` : '');
 }
 function openFind(q){ if (tab !== 'find') goTab('find'); stacks.find.length = 1; stacks.find[0].q = q; render(); scrollTo(0, 0); }
@@ -492,8 +604,9 @@ VIEWS.list = v => {
   const l = lib?.lists.find(x => x.id === v.id);
   if (!l) return backLink('재생목록') + noLib();
   const ts = l.items.map(k => tracks.get(k)).filter(Boolean);
-  return backLink('재생목록') + headBig(l.name) + `<div class="acts">${icb('shuffleList', 'shuffle', '셔플')}${allHere(ts) ? `<span class="ico">${have}</span>` : icb('getList', 'save', '폰에 받기')}<span class="one">${listSub(l)}</span>${playBtn('playList')}</div>`
-    + `<div class="rows">${ts.map(t => songRow(t, {ctx: 'list'})).join('')}</div>`;
+  return backLink('재생목록', canEdit() ? icb('listMenu', 'more', '재생목록 메뉴') : '') + headBig(l.name) + `<div class="acts">${icb('shuffleList', 'shuffle', '셔플')}${allHere(ts) ? `<span class="ico">${have}</span>` : icb('getList', 'save', '폰에 받기')}<span class="one">${listSub(l)}</span>${playBtn('playList')}</div>`
+    + `<div class="rows"${canEdit() ? ' data-dnd="list"' : ''}>${ts.map(t => songRow(t, {ctx: 'list', mv: `data-mv="${esc(t.k)}"`})).join('')}</div>`
+    + (ts.length ? '' : '<p class="empty">아직 곡이 없어요.<br>곡의 메뉴에서 「재생목록에 넣기」를 누르면 들어가요.</p>');
 };
 
 /* ---------- songs on the phone ---------- */
@@ -611,10 +724,10 @@ window.SA_state = s => {
   if (lyOpen){ if (prevK !== nowKey()) openLy(lyFrom); else paintTp($('#lyv')); }
   paintAmbient();
   setIcon($('#today-pp'), todayOn() ? 'pause' : 'play');
-  if (prevK !== nowKey() && here().v === 'home' && !npOpen && lib && Date.now() - pgTouch > 1200){ const y = scrollY; render(); scrollTo(0, y); }
+  if (prevK !== nowKey() && here().v === 'home' && !npOpen && lib && Date.now() - pgTouch > 1200 && !dnd){ const y = scrollY; render(); scrollTo(0, y); }
   else if (prevK !== nowKey()){ document.querySelectorAll('#view [data-play]').forEach(e => e.classList.toggle('now', e.dataset.play === nowKey())); }
   if (s.counted && s.counted !== countedSeen){ countedSeen = s.counted; if (lib){ applyOp({t: 'play', k: s.counted, day: dayKey()}); } }
-  if (prevQv !== s.qv && !$('#sheet').hidden && $('#sheet .q')) queueSheet();
+  if (prevQv !== s.qv && !$('#sheet').hidden && $('#sheet .q') && !dnd) queueSheet($('#sheet').scrollTop);
 };
 let countedSeen = null;
 const posNow = () => { if (!lastState) return 0; const p = lastState.at + (lastState.playing ? performance.now() - stateAt : 0); return Math.min(p, lastState.dur || p) / 1000; };
@@ -689,10 +802,25 @@ $('#np').addEventListener('pointermove', e => { if (!cvSwipe) return; const dx =
 ['pointerup', 'pointercancel'].forEach(t => $('#np').addEventListener(t, e => {
   if (!cvSwipe) return; const {c, x, moved} = cvSwipe, dx = e.clientX - x; cvSwipe = null;
   if (!moved){ if (t === 'pointerup') npMenu(); return; }
+  longFired = true;   // no tap after a swipe
   if (Math.abs(dx) > 80){ c.animate([{transform: c.style.transform, opacity: c.style.opacity}, {transform: `translateX(${dx > 0 ? 120 : -120}%)`, opacity: 0}], {duration: 180, easing: 'ease-in', fill: 'forwards'}); cmd(dx < 0 ? 'next' : 'prev');
     setTimeout(() => { if (c.isConnected){ c.getAnimations().forEach(x => x.cancel()); c.style.transform = ''; c.style.opacity = ''; } }, 600); }   // the same song starts again (first song, or the only one): the cover comes back
   else { c.animate([{transform: c.style.transform}, {transform: 'none'}], {duration: 200, easing: 'ease-out'}); c.style.transform = ''; c.style.opacity = ''; }
 }));
+// pulling the player down closes it; pulling the mini player up opens it
+let npPull = null;
+$('#np').addEventListener('pointerdown', e => { if (e.isPrimary && !e.target.closest('.seek,.stars.live')) npPull = {x: e.clientX, y: e.clientY, t: performance.now(), on: false, dy: 0}; });
+$('#np').addEventListener('pointermove', e => {
+  const n = npPull; if (!n || !e.isPrimary) return; const dx = e.clientX - n.x, dy = e.clientY - n.y;
+  if (!n.on){ if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) || dy < -14){ npPull = null; return; } if (dy < 10 || dy < Math.abs(dx)) return; n.on = true; n.y += 10; cvSwipe = null; longFired = true; $('#np').style.transition = 'none'; }
+  n.dy = Math.max(0, e.clientY - n.y); $('#np').style.transform = `translateY(${n.dy}px)`; });
+['pointerup', 'pointercancel'].forEach(t => $('#np').addEventListener(t, () => { const n = npPull; npPull = null; if (!n?.on) return;
+  const el = $('#np'), quick = n.dy > 40 && n.dy / (performance.now() - n.t) > .55; el.offsetHeight; el.style.transition = ''; el.style.transform = '';
+  if (t === 'pointerup' && (n.dy > innerHeight * .2 || quick)) closeNp(); }));
+let miniY = null;
+$('#mini').addEventListener('pointerdown', e => { miniY = e.clientY; });
+$('#mini').addEventListener('pointermove', e => { if (miniY != null && miniY - e.clientY > 22){ miniY = null; longFired = true; openNp(); } });
+['pointerup', 'pointercancel'].forEach(t => $('#mini').addEventListener(t, () => { miniY = null; }));
 // the menu of the song that is playing
 function npMenu(){ const it = lastState?.item; if (it) trackSheet(it.k, true); }
 function infoSheet(k){
@@ -774,20 +902,25 @@ let seekDrag = null;
 }));
 
 /* ---------- sheets (menus at the bottom) ---------- */
-function openSheet(html, kind){ $('#sheet').className = kind || ''; $('#sheet').innerHTML = (kind ? '' : '<div class="grab"></div>') + html; $('#sheet').hidden = $('#sheet-bg').hidden = false; $('#sheet').onclick = null; }
+let sheetT = 0;
+function openSheet(html, kind){ $('#sheet').className = kind || ''; $('#sheet').innerHTML = (kind ? '' : '<div class="grab"></div>') + html; $('#sheet').hidden = $('#sheet-bg').hidden = false; $('#sheet').onclick = null;
+  // the tap that opened it must not count as a tap on it
+  clearTimeout(sheetT); for (const x of ['#sheet', '#sheet-bg']) $(x).style.pointerEvents = 'none'; sheetT = setTimeout(() => { for (const x of ['#sheet', '#sheet-bg']) $(x).style.pointerEvents = ''; }, 120); }
 function closeSheet(){ $('#sheet').hidden = $('#sheet-bg').hidden = true; $('#sheet').innerHTML = ''; }
 $('#sheet-bg').onclick = closeSheet;
 // a song's menu: ⋮, a long press, or the cover on the player
 function trackSheet(k, playing){
   const t = tracks.get(k), it = t ? itemOf(t) : lastState?.item?.k === k ? lastState.item : null; if (!it) return;
   const a = t?.a || albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv}, onPhone = local.has(k), v = rating(k), b = (m, i, l) => `<button class="it" data-s="${m}">${ic(i)}${l}</button>`;
+  const inList = !playing && here().v === 'list' && canEdit() && lib.lists.find(l => l.id === here().id);
   openSheet(`<div class="hd">${cvHtml(a)}<p><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' · '))}</span></p></div>
     ${isEx(k) || !lib ? '' : `<div class="bs">${starHtml(v, 's-big', 't:' + k)}<span class="pts">${v ? v + '점' : '별점 없음'}</span></div>`}
-    ${playing ? '' : b('next', 'queue', '다음에 재생') + b('end', 'plus', '큐에 넣기')}${b('list', 'list', '재생목록에 넣기')}${onPhone ? b('del', 'trash', '폰에서 지우기') : b('get', 'save', '폰에 받기')}
+    ${playing ? '' : b('next', 'queue', '다음에 재생') + b('end', 'plus', '큐에 넣기')}${b('list', 'list', '재생목록에 넣기')}${inList ? b('cut', 'x', '이 재생목록에서 빼기') : ''}${onPhone ? b('del', 'trash', '폰에서 지우기') : b('get', 'save', '폰에 받기')}
     ${b('album', 'album', '앨범 보기')}${playing ? b('folder', 'folder', '폴더 보기') + b('artist', 'search', '아티스트 찾기') : ''}${b('info', 'info', '곡 정보')}`);
   $('#sheet').onclick = e => { const x = e.target.closest('[data-s]'); if (!x) return; const m = x.dataset.s; closeSheet();
     if (m === 'next' || m === 'end'){ if (!lastState?.item){ playList([t]); return; } cmd(m === 'next' ? 'addNext' : 'addEnd', JSON.stringify([it])); toast(m === 'next' ? '다음에 재생해요' : '큐 끝에 넣었어요'); }
     else if (m === 'list') lib && listPick([k]);
+    else if (m === 'cut'){ op({t: 'listCut', id: inList.id, k}); const y = scrollY; render(); scrollTo(0, y); toast(`「${inList.name}」에서 뺐어요`); }
     else if (m === 'get') download([k], it.t);
     else if (m === 'del') removeLocal([k]);
     else if (m === 'info') infoSheet(k);
@@ -806,7 +939,7 @@ function listPick(keys){
   $('#sheet').onclick = e => { const b = e.target.closest('[data-l]'); if (!b) return; closeSheet();
     if (!b.dataset.l) return newList(keys);
     const l = lib.lists.find(x => x.id === b.dataset.l); if (!l) return;
-    if (l.tmp){ toast('PC가 이 목록을 받은 뒤에 넣을 수 있어요'); return; }
+    if (l.tmp && !canEdit()){ toast('PC가 이 목록을 받은 뒤에 넣을 수 있어요'); return; }
     const fresh = keys.filter(k => !l.items.includes(k)); if (!fresh.length){ toast(`이미 「${l.name}」에 있어요`); return; }
     op({t: 'listAdd', id: l.id, keys: fresh}); toast(`「${l.name}」에 ${fresh.length}곡을 넣었어요`); };
 }
@@ -817,12 +950,27 @@ function newList(keys = []){
     if (b.dataset.n !== '1' || !name) return;
     op({t: 'listNew', name, keys, tmp: Date.now().toString(36)}); toast(`「${name}」을 만들었어요`); if (here().v === 'lists') render(); };
 }
-function queueSheet(){
+function listSheet(){
+  const l = lib?.lists.find(x => x.id === here().id); if (!l) return;
+  openSheet(`<h3>${esc(l.name)}</h3><button class="it" data-s="name">${ic('list')}이름 바꾸기</button><button class="it" data-s="q">${ic('plus')}큐에 넣기</button>`);
+  $('#sheet').onclick = e => { const x = e.target.closest('[data-s]'); if (!x) return; closeSheet();
+    if (x.dataset.s === 'name') return listRename(l);
+    const ts = l.items.map(k => tracks.get(k)).filter(Boolean); if (!ts.length) return;
+    if (!lastState?.item) playList(ts, 0, false); else { cmd('addEnd', JSON.stringify(ts.map(itemOf))); toast(`큐 끝에 ${ts.length}곡을 넣었어요`); } };
+}
+function listRename(l){
+  openSheet(`<h3>재생목록 이름</h3><div class="form" style="padding-top:0"><input id="nl" maxlength="80" value="${esc(l.name)}"></div><div class="acts2"><button class="btn" data-n="0">취소</button><button class="btn p" data-n="1">바꾸기</button></div>`);
+  setTimeout(() => { const i = $('#nl'); if (i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 80);
+  $('#sheet').onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; const name = $('#nl').value.trim(); closeSheet();
+    if (b.dataset.n !== '1' || !name || name === l.name) return; op({t: 'listName', id: l.id, name}); render(); };
+}
+function queueSheet(keep){
   const q = queueNow();
   if (!q.items.length){ openSheet(`<h3>지금 재생 큐</h3><p class="txt">비어 있어요. 앨범이나 곡을 누르면 채워져요.</p>`); return; }
-  openSheet(`<h3>지금 재생 큐 · ${q.items.length}곡</h3><div class="q">${q.items.map((it, n) => `<div class="tr${n === q.pos ? ' now' : ''}" data-jump="${n}"><em>${n + 1}</em><p><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' - '))}</span></p>${n === q.pos ? '' : `<button class="x" data-rm="${n}" aria-label="빼기">${ic('x')}</button>`}</div>`).join('')}</div>`);
-  $('#sheet').onclick = e => { const rm = e.target.closest('[data-rm]'); if (rm){ cmd('remove', rm.dataset.rm); setTimeout(queueSheet, 150); return; }
+  openSheet(`<h3>지금 재생 큐 · ${q.items.length}곡</h3><div class="q" data-dnd="queue">${q.items.map((it, n) => `<div class="tr${n === q.pos ? ' now' : ''}" data-jump="${n}" data-mv="${n}"><em>${n + 1}</em><p><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' - '))}</span></p>${n === q.pos ? '' : `<button class="x" data-rm="${n}" aria-label="빼기">${ic('x')}</button>`}<span class="grip" aria-label="끌어서 옮기기">${ic('grip')}</span></div>`).join('')}</div>`);
+  $('#sheet').onclick = e => { if (longFired || e.target.closest('.grip')) return; const rm = e.target.closest('[data-rm]'); if (rm){ cmd('remove', rm.dataset.rm); const y = $('#sheet').scrollTop; setTimeout(() => queueSheet(y), 150); return; }
     const j = e.target.closest('[data-jump]'); if (j){ cmd('jump', j.dataset.jump); closeSheet(); } };
+  if (keep != null){ $('#sheet').scrollTop = keep; return; }
   requestAnimationFrame(() => { const now = $('#sheet .tr.now'); if (now) $('#sheet').scrollTop = now.offsetTop - 120; });
 }
 
@@ -850,7 +998,9 @@ function removeLocal(keys, name){
 let longT = 0, longFired = false, longStart = null;
 document.addEventListener('pointerdown', e => {
   longFired = false;   // a long press may end without a click: the next tap must count
-  const el = e.target.closest('[data-long]'); if (!el) return; longStart = [e.clientX, e.clientY]; clearTimeout(longT);
+  if (e.target.closest('.grip,.mo,.x')) return;
+  const el = e.target.closest('[data-dnd] [data-mv]') || e.target.closest('[data-long]'); if (!el) return; longStart = [e.clientX, e.clientY]; clearTimeout(longT);
+  const y = e.clientY; if (el.closest('[data-dnd]') && el.dataset.mv != null){ longT = setTimeout(() => dndStart(el, y), 380); return; }
   longT = setTimeout(() => { longFired = true; navigator.vibrate?.(12); trackSheet(el.dataset.play); }, 480);
 });
 document.addEventListener('pointermove', e => { if (longStart && Math.hypot(e.clientX - longStart[0], e.clientY - longStart[1]) > 10){ clearTimeout(longT); longStart = null; } });
@@ -862,9 +1012,9 @@ const ACTS = {
   reload: () => { libFrom = ''; render(); loadLibrary(); },
   clearQ: () => { here().q = ''; $('#q').value = ''; $('#sres').innerHTML = ''; $('.sf button').hidden = true; $('#q').focus(); },
   rank: () => go({v: 'rank', n: homeRank}),
-  recent: () => go({v: 'recent'}),
   phoneAlbums: () => { setPref('libMode', 'phone'); stacks.lib.length = 1; stacks.lib[0].mode = 'phone'; stacks.lib[0].y = 0; goTab('lib'); },
   albumMenu: () => albumSheet(),
+  listMenu: () => listSheet(),
   getList: () => { const l = lib.lists.find(x => x.id === here().id); if (l) download(l.items.filter(k => tracks.has(k)), l.name); },
   npList: () => { if (lib) listPick([nowKey()]); },
   shuffleAll: () => { if (!lib) return; playList(shuffled([...tracks.values()].filter(t => !isEx(t.k))).slice(0, 400), 0, false); },

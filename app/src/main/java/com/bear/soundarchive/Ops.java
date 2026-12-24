@@ -41,6 +41,7 @@ final class Ops {
 		Context app = c.getApplicationContext();
 		synchronized (LOCK) { if (flushing) return; flushing = true; }
 		App.IO.execute(() -> {
+			boolean more = false;
 			try {
 				if (!App.configured(app)) return;
 				JSONArray a = pending(app);
@@ -50,9 +51,13 @@ final class Ops {
 					JSONArray now = pending(app), rest = new JSONArray();
 					for (int k = a.length(); k < now.length(); k++) rest.put(now.get(k));
 					save(app, rest);
+					more = rest.length() > 0;
 				}
 			} catch (Exception ignored) {
-			} finally { synchronized (LOCK) { flushing = false; } }
+			} finally {
+				synchronized (LOCK) { flushing = false; }
+				if (more) flush(app);   // changed again while the last ones were on their way
+			}
 		});
 	}
 }
