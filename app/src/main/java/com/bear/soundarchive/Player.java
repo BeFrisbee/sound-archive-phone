@@ -123,7 +123,6 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			case "addEnd": add(arg, false); break;
 			case "remove": try { remove(Integer.parseInt(arg)); } catch (Exception ignored) {} break;
 			case "move": try { String[] p = arg.split(","); move(Integer.parseInt(p[0]), Integer.parseInt(p[1])); } catch (Exception ignored) {} break;
-			case "sleep": setSleep(arg); break;
 			case "close": stopAll(); break;
 			case "state": state(); break;
 		}
@@ -248,11 +247,6 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	@Override public void onCompletion(MediaPlayer m) {
 		if (m != mp) return;
 		tick();
-		if (sleepEnd) {   // the sleep timer was set to the end of this song: the next one waits, not playing
-			sleepEnd = false; playing = false; noisy(false); h.removeCallbacks(ticker);
-			if (!"one".equals(repeat)) pos = pos + 1 < order.size() ? pos + 1 : 0;
-			load(0, false); return;
-		}
 		if ("one".equals(repeat)) { jump(pos); return; }
 		next(false);
 	}
@@ -272,16 +266,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		return true;
 	}
 
-	// ---- the sleep timer: after some minutes, or when the song ends ----
-	long sleepAt; boolean sleepEnd;
-	void setSleep(String a) {
-		int m = 0; try { m = Integer.parseInt(a); } catch (Exception ignored) {}
-		sleepEnd = "end".equals(a); sleepAt = m > 0 ? System.currentTimeMillis() + m * 60000L : 0;
-		state();
-	}
-
 	void resume() {
-		if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) sleepAt = 0;   // ran out while paused: playing again is a new start
 		if (mp == null) { if (cur() != null) { load(lastPos(), true); } return; }
 		if (!prepared) { wantPlay = true; state(); return; }
 		if (!askFocus()) return;
@@ -347,9 +332,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	}
 
 	// counts a play after half the song (at most 30 seconds) has really been heard, like the PC does
-	final Runnable ticker = new Runnable() { @Override public void run() {
-		if (sleepAt > 0 && playing && System.currentTimeMillis() >= sleepAt) { sleepAt = 0; pause(); return; }
-		tick(); state(); if (playing) h.postDelayed(this, 1000); } };
+	final Runnable ticker = new Runnable() { @Override public void run() { tick(); state(); if (playing) h.postDelayed(this, 1000); } };
 	int ticks;
 	void tick() {
 		if (mp == null || !prepared) return;
@@ -384,7 +367,6 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			if (dur <= 0 && c != null) dur = c.optInt("d") * 1000;
 			s.put("at", at); s.put("dur", dur); s.put("shuffle", shuffle); s.put("repeat", repeat);
 			s.put("counted", counted ? countedKey : JSONObject.NULL);
-			s.put("sleepAt", sleepAt); s.put("sleepEnd", sleepEnd);
 		} catch (Exception ignored) {}
 		return s.toString();
 	}

@@ -247,8 +247,9 @@ mark{background:none;color:var(--acc)}
 .bg img.in{opacity:1}
 .bg::after{content:"";position:absolute;inset:0;background:linear-gradient(rgba(12,14,20,.24),rgba(12,14,20,.44) 42%,rgba(12,13,18,.88) 74%,#0C0D12 90%)}
 #np .fr,#lyv .fr{position:absolute;inset:0;display:flex;flex-direction:column}
-#np{z-index:15;transform:translateY(100%);visibility:hidden;transition:transform .32s cubic-bezier(.2,.75,.25,1),visibility 0s .32s}
-#np.open{transform:none;visibility:visible;transition:transform .32s cubic-bezier(.2,.75,.25,1)}
+#np{z-index:15;transform:translateY(100%);visibility:hidden;will-change:transform;transition:transform .26s cubic-bezier(.2,.75,.25,1),visibility 0s .26s}
+#app:not(.np-open) #np{pointer-events:none}
+#np.open{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.75,.25,1)}
 #np .fr{padding:calc(var(--st) + 10px) 0 calc(var(--sb) + 2px);align-items:center;color:var(--ink)}
 #np .stage{flex:none;transform:scale(.968);transition:transform .3s cubic-bezier(.2,.75,.25,1),opacity .18s}
 #np.playing .stage{transform:none}
@@ -257,12 +258,11 @@ mark{background:none;color:var(--acc)}
 #app.card-open #np .stage{opacity:0}
 #np h2{margin:16px 0 0;max-width:calc(100vw - 44px);font-size:19px;font-weight:680;line-height:1.35;color:var(--acc);flex:none}
 #np .su{max-width:calc(100vw - 44px);height:28px;font-size:14.5px;color:rgba(255,255,255,.88);flex:none}
-.ir{display:flex;align-items:center;width:100%;padding:0 18px;height:48px;margin-top:4px;color:rgba(255,255,255,.58);flex:none}
+.ir{display:flex;align-items:center;width:100%;padding:0 10px 0 22px;height:48px;margin-top:4px;color:rgba(255,255,255,.58);flex:none}
 .ir>button{width:48px;height:48px;display:grid;place-items:center;position:relative}
-.ir>div{flex:1;display:flex;justify-content:center}
+.ir>div{flex:1;display:flex}
 .ir .on{color:var(--acc)}
-.ir i{position:absolute;left:0;right:0;bottom:1px;text-align:center;font-size:10px;font-weight:700;line-height:1}
-.ir .rep i{left:auto;right:9px;bottom:12px}
+.ir .rep i{position:absolute;right:9px;bottom:12px;font-size:10px;font-weight:800;line-height:1}
 .err{color:#ff9d9d;font-size:13px;line-height:1.45;text-align:center;padding:0 22px;flex:none}
 .wave{position:relative;width:100%;flex:1 1 150px;min-height:104px;max-height:176px;margin-top:auto;touch-action:none}
 .wave canvas{position:absolute;inset:0;width:100%;height:100%}
@@ -298,7 +298,8 @@ mark{background:none;color:var(--acc)}
 #sheet.card .g svg.i{color:var(--acc)}
 
 /* lyrics */
-#lyv{z-index:14}
+#lyv{z-index:16}
+.lh{touch-action:none}
 #lyv .bg img{top:-10%;height:104%}
 #lyv .bg::after{background:linear-gradient(rgba(12,14,20,.46),rgba(12,14,20,.54) 50%,rgba(12,13,18,.9) 88%)}
 #lyv .fr{padding:calc(var(--st) + 8px) 8px calc(var(--sb) + 4px)}

@@ -35,7 +35,6 @@ const P = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   queue: '<path d="M4 6h12M4 11h12M4 16h7"/><path d="M15 14.500v6l5-3z" fill="currentColor"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',
-  moon: '<path d="M20 14.500A8.200 8.200 0 1 1 9.500 4a6.600 6.600 0 0 0 10.500 10.500z"/>',
   listadd: '<path d="M4 6h15M4 11h9M4 16h7M17 12v8M13 16h8"/>',
   bt: '<path d="M7 7.500l10 9-5 4.500V3l5 4.500-10 9"/>',
   man: '<circle cx="12" cy="8" r="4"/><path d="M4.500 20c.6-4 3.500-6 7.500-6s6.900 2 7.500 6"/>',
@@ -185,7 +184,7 @@ document.addEventListener('click', e => {
   s.querySelector('.fill').style.width = starW(v);
   const say = s.parentElement.querySelector('.pts'); if (say) say.textContent = v ? v + '점' : '별점 없음';
   document.querySelectorAll('[data-st]').forEach(x => { if (x.dataset.st === k) x.innerHTML = v ? starHtml(v, 's-sm') : ''; });
-  if (kind === 't' && !s.closest('#view')) document.querySelectorAll('#view .stars.live').forEach(x => { if (x.dataset.rate === 't:' + k) x.querySelector('.fill').style.width = starW(v); });
+  if (kind === 't') document.querySelectorAll('#view .stars.live,#np .stars.live').forEach(x => { if (x.dataset.rate === 't:' + k) x.querySelector('.fill').style.width = starW(v); });
   if (kind === 't' && here().v === 'home') setTimeout(render, 300);
 }, true);
 
@@ -738,7 +737,7 @@ function shuffled(list){ const a = [...list]; for (let i = a.length - 1; i > 0; 
 window.SA_state = s => {
   const prevK = nowKey(), prevQv = lastState?.qv;
   lastState = s; stateAt = performance.now();
-  paintMini(); if (npOpen) paintNp(prevK !== nowKey());
+  paintMini(); if (npOpen) paintNp(); else if (prevK !== nowKey() || !npDrawn) (window.requestIdleCallback || setTimeout)(() => { if (!npOpen && lastState?.item) paintNp(); });   // made ready while nobody is looking
   if (lyOpen){ if (prevK !== nowKey()) openLy(lyFrom); else paintLyDock(); }
   paintAmbient();
   setIcon($('#today-pp'), todayOn() ? 'pause' : 'play');
@@ -777,7 +776,7 @@ $('#mini-nx').innerHTML = icf('next'); $('#mini-nx').onclick = e => { e.stopProp
 $('#mini').onclick = () => openNp();
 
 /* the player: a big cover over its own blurred colours, and the song's sound wave running under the play button */
-function openNp(){ if (!lastState?.item) return; closeLy(true); npOpen = true; $('#app').classList.add('np-open'); paintNp(true); $('#np').classList.add('open'); $('#np').setAttribute('aria-hidden', 'false'); paintTabs(); }
+function openNp(){ if (!lastState?.item) return; closeLy(true); npOpen = true; $('#app').classList.add('np-open'); $('#np').style.transition = $('#np').style.transform = ''; paintNp(); $('#np').classList.add('open'); $('#np').setAttribute('aria-hidden', 'false'); paintTabs(); }
 function closeNp(){ npOpen = false; $('#app').classList.remove('np-open'); $('#np').classList.remove('open'); $('#np').setAttribute('aria-hidden', 'true'); paintTabs(); }
 const extOf = k => ((/\.([^.]+)$/.exec(k || '') || [])[1] || '').toLowerCase();
 const playAlbumOf = it => albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv};
@@ -790,26 +789,29 @@ function paintBack(el, a){
   const im = new Image(); im.alt = ''; im.onload = () => { if (el.dataset.u !== url) return; el.append(im); requestAnimationFrame(() => requestAnimationFrame(() => im.classList.add('in'))); setTimeout(() => old.forEach(x => x.remove()), 700); };
   im.onerror = () => { if (el.dataset.u === url) old.forEach(x => x.remove()); }; im.src = url;
 }
-function paintNp(full){
+let npDrawn = '';
+function paintNp(){
   const s = lastState, it = s?.item; if (!it){ closeNp(); return; }
   const a = playAlbumOf(it), on = !!(s.playing || s.buffering);
-  if (full || !$('#np .stage')){
+  const drawn = [it.k, it.t, coverUrl(a), pref('ambient', true), lib?.ver].join('|');
+  if (npDrawn !== drawn){ npDrawn = drawn;   // drawn once for each song, so opening it again costs nothing
     if (!$('#np .bg')) $('#np').innerHTML = '<div class="bg"></div><div class="fr"></div>';
     paintBack($('#np .bg'), a);
     $('#np .fr').innerHTML = `<div class="stage" id="np-stage">${cvBig(a)}</div>
       <h2 class="one">${esc(it.t)}</h2><button class="su one" data-act="npAlbum">${esc([it.ar, it.al].filter(Boolean).join(' · '))}</button>
-      <div class="ir"><button data-act="lyrics" aria-label="가사">${ic('mic')}</button><button data-act="sleep" class="sl" aria-label="취침 타이머">${ic('moon')}<i></i></button><div>${isEx(it.k) ? '' : starHtml(rating(it.k), 's-np', 't:' + it.k)}</div><button data-act="repeat" class="rep" aria-label="반복">${ic('repeat')}<i></i></button><button data-act="shuffle" class="sh" aria-label="셔플">${ic('shuffle')}</button></div>
+      <div class="ir"><div>${isEx(it.k) ? '' : starHtml(rating(it.k), 's-np', 't:' + it.k)}</div><button data-act="repeat" class="rep" aria-label="반복">${ic('repeat')}<i></i></button><button data-act="shuffle" class="sh" aria-label="셔플">${ic('shuffle')}</button></div>
       <div class="err" id="np-err"></div>
       <div class="wave"><canvas></canvas><div class="cap"><i class="cb"></i><span class="at">0:00</span><button class="pp" data-act="toggle" aria-label="재생 / 일시정지"></button><span class="du">0:00</span></div></div>
       <small class="ou one"></small>
       <div class="bt"><button data-act="queue" aria-label="큐">${ic('queue')}</button><button data-act="npList" aria-label="재생목록에 넣기">${ic('listadd')}</button><button data-act="npAlbum" aria-label="앨범 보기">${ic('album')}</button><button data-act="npMenu" aria-label="곡 메뉴">${ic('more')}</button></div>`;
-    wvKey = ''; getWave(it.k); getLyrics(it.k);
+    wvKey = '';
   }
+  if (npOpen) getWave(it.k);
   $('#np').classList.toggle('playing', on);
   setIcon($('#np .pp'), on ? 'pause' : 'play');
   $('#np .sh').classList.toggle('on', !!s.shuffle);
   const rep = s.repeat || 'all', rb = $('#np .rep'); rb.classList.toggle('on', rep !== 'off'); rb.querySelector('i').textContent = rep === 'one' ? '1' : '';
-  const sl = $('#np .sl'); sl.classList.toggle('on', !!(s.sleepAt || s.sleepEnd)); sl.querySelector('i').textContent = s.sleepAt ? Math.max(1, Math.ceil((s.sleepAt - Date.now()) / 60000)) + '분' : s.sleepEnd ? '끝' : '';
+
   $('#np-err').textContent = s.err || '';
   paintOut();
 }
@@ -826,9 +828,9 @@ function paintOut(){
 
 /* the sound wave: one bar for every second and a half, the middle of the screen is now; dragging it moves through the song */
 const BAR = 1.5, BARPX = 5.33;
-let npWave = null, wvKey = '', scrub = null;
+let npWave = null, wvKey = '', scrub = null, wvAsk = '';
 async function getWave(k){
-  if (npWave?.k === k) return; npWave = null;
+  if (npWave?.k === k || wvAsk === k) return; wvAsk = k; npWave = null;
   try{ const r = await fetch('/pc/wave?k=' + encodeURIComponent(k)); if (!r.ok) return; const j = await r.json(); if (nowKey() !== k || !j.p?.length) return;
     const m = Math.round(BAR / j.step), b = []; for (let i = 0; i < j.p.length; i += m) b.push(Math.max(...j.p.slice(i, i + m)) / 99);
     // most songs are loud all the way through: the quiet tenth is taken as low, so the loud and soft parts show
@@ -861,21 +863,17 @@ $('#np').addEventListener('pointerdown', e => {
   w.addEventListener('pointermove', mv); w.addEventListener('pointerup', end); w.addEventListener('pointercancel', end);
 });
 
-/* the sleep timer */
-function sleepSheet(){
-  const s = lastState || {}, on = s.sleepAt || s.sleepEnd, b = (v, l, sel) => `<button class="it" data-z="${v}">${ic('moon')}${l}${sel ? `<small>${sel}</small>` : ''}</button>`;
-  openSheet(`<h3>취침 타이머</h3>${[15, 30, 45, 60, 90].map(m => b(m, m + '분 뒤에 멈추기')).join('')}${b('end', '이 곡이 끝나면 멈추기', s.sleepEnd ? '켜짐' : '')}${on ? `<button class="it" data-z="0">${ic('x')}타이머 끄기<small>${s.sleepAt ? Math.max(1, Math.ceil((s.sleepAt - Date.now()) / 60000)) + '분 남음' : ''}</small></button>` : ''}`);
-  $('#sheet').onclick = e => { const x = e.target.closest('[data-z]'); if (!x) return; closeSheet(); const z = x.dataset.z; cmd('sleep', z); toast(z === '0' ? '취침 타이머를 껐어요' : z === 'end' ? '이 곡이 끝나면 멈춰요' : z + '분 뒤에 멈춰요'); };
-}
 // the cover: a long press opens the song menu, a sideways swipe goes to the next / previous song
 let cvSwipe = null, cvHold = 0;
-$('#np').addEventListener('pointerdown', e => { const c = e.target.closest('#np-stage .cv'); if (!c) return; cvSwipe = {x: e.clientX, y: e.clientY, c, moved: false}; clearTimeout(cvHold); cvHold = setTimeout(() => { if (!cvSwipe || cvSwipe.moved) return; cvSwipe = npPull = null; longFired = true; navigator.vibrate?.(12); npMenu(); }, 450); });
-$('#np').addEventListener('pointermove', e => { if (!cvSwipe) return; const dx = e.clientX - cvSwipe.x;
+$('#np').addEventListener('pointerdown', e => { const c = e.target.closest('#np-stage .cv'); if (!c) return; cvSwipe = {x: e.clientX, y: e.clientY, c, moved: false}; cvSwipe.up = 0; clearTimeout(cvHold); cvHold = setTimeout(() => { if (!cvSwipe || cvSwipe.moved) return; cvSwipe = npPull = null; longFired = true; navigator.vibrate?.(12); npMenu(); }, 450); });
+$('#np').addEventListener('pointermove', e => { if (!cvSwipe) return; const dx = e.clientX - cvSwipe.x, dy = e.clientY - cvSwipe.y;
+  if (cvSwipe.up || !cvSwipe.moved && dy < -10 && -dy > Math.abs(dx)){ cvSwipe.up = Math.max(1, -dy); cvSwipe.moved = true; npPull = null; clearTimeout(cvHold); const m = cvSwipe.up; cvSwipe.c.style.transform = `translateY(${-m * .55}px)`; cvSwipe.c.style.opacity = String(1 - Math.min(.65, m / 300)); return; }
   if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.clientY - cvSwipe.y)){ cvSwipe.moved = true; clearTimeout(cvHold); cvSwipe.c.style.transform = `translateX(${dx}px) rotate(${dx / 40}deg)`; cvSwipe.c.style.opacity = String(1 - Math.min(.6, Math.abs(dx) / 400)); } });
 ['pointerup', 'pointercancel'].forEach(t => $('#np').addEventListener(t, e => {
-  clearTimeout(cvHold); if (!cvSwipe) return; const {c, x, moved} = cvSwipe, dx = e.clientX - x; cvSwipe = null;
+  clearTimeout(cvHold); if (!cvSwipe) return; const {c, x, moved, up} = cvSwipe, dx = e.clientX - x; cvSwipe = null;
   if (!moved) return;
   longFired = true;   // no tap after a swipe
+  if (up){ if (t === 'pointerup' && up > 60) openLy(true); c.animate([{transform: c.style.transform, opacity: c.style.opacity}, {transform: 'none', opacity: 1}], {duration: 220, easing: 'ease-out'}); c.style.transform = c.style.opacity = ''; return; }
   if (Math.abs(dx) > 80){ c.animate([{transform: c.style.transform, opacity: c.style.opacity}, {transform: `translateX(${dx > 0 ? 120 : -120}%)`, opacity: 0}], {duration: 180, easing: 'ease-in', fill: 'forwards'}); cmd(dx < 0 ? 'next' : 'prev');
     setTimeout(() => { if (c.isConnected){ c.getAnimations().forEach(x => x.cancel()); c.style.transform = ''; c.style.opacity = ''; } }, 600); }   // the same song starts again (first song, or the only one): the cover comes back
   else { c.animate([{transform: c.style.transform}, {transform: 'none'}], {duration: 200, easing: 'ease-out'}); c.style.transform = ''; c.style.opacity = ''; }
@@ -893,7 +891,9 @@ $('#np').addEventListener('pointermove', e => {
 let miniY = null;
 $('#mini').addEventListener('pointerdown', e => { miniY = e.clientY; });
 $('#mini').addEventListener('pointermove', e => { if (miniY != null && miniY - e.clientY > 22){ miniY = null; longFired = true; openNp(); } });
-['pointerup', 'pointercancel'].forEach(t => $('#mini').addEventListener(t, () => { miniY = null; }));
+// opened when the finger leaves, not at the click: right after a flick the browser holds the click back
+$('#mini').addEventListener('pointerup', e => { const y = miniY; miniY = null; if (y == null || Math.abs(e.clientY - y) > 12 || e.target.closest('button') || e.pointerType === 'mouse') return; longFired = true; openNp(); });
+$('#mini').addEventListener('pointercancel', () => { miniY = null; });
 // the menu of the song that is playing
 function npMenu(){
   const it = lastState?.item; if (!it) return; const k = it.k, v = rating(k), b = (m, i, l) => `<button data-s="${m}">${ic(i)}<span>${l}</span></button>`;
@@ -909,9 +909,12 @@ function infoSheet(k){
 
 /* lyrics: their own screen, with the song, its place and the five tabs in one card below */
 let lyOpen = false, lyFrom = false;   // lyFrom: opened from the player, so closing goes back there
+let lyT = 0;
+// away at once, without sliding: the lyrics are over it
+function hideNp(){ npOpen = false; const n = $('#np'); $('#app').classList.remove('np-open'); n.setAttribute('aria-hidden', 'true'); setTimeout(() => { if (npOpen) return; n.style.transition = 'none'; n.classList.remove('open'); n.offsetHeight; n.style.transition = ''; }, 240); }
 function openLy(from = npOpen){
   const it = lastState?.item; if (!it) return;
-  closeNp(); lyOpen = true; lyFrom = from; $('#app').classList.add('ly-open');
+  const over = npOpen, el = $('#lyv'); if (over) hideNp(); lyOpen = true; lyFrom = from; clearTimeout(lyT); el.style.pointerEvents = ''; el.getAnimations().forEach(x => x.cancel()); $('#app').classList.add('ly-open');
   const a = playAlbumOf(it), sub = esc([it.ar, it.al].filter(Boolean).join(' · '));
   if (!$('#lyv .bg')) $('#lyv').innerHTML = '<div class="bg"></div><div class="fr"></div>';
   paintBack($('#lyv .bg'), a);
@@ -920,14 +923,27 @@ function openLy(from = npOpen){
     <div class="dk"><div class="mi"><button data-act="lyNp">${cvHtml(a)}<p><b class="one">${esc(it.t)}</b><span class="one">${sub}</span></p></button><button class="pp" data-act="toggle" aria-label="재생 / 일시정지"></button></div>
       <div class="seek"><div class="tr2"><div class="fl"></div><i class="kn"><u></u></i></div></div>
       <div class="nv">${Object.entries(TAB_IC).map(([t, [i, l]]) => `<button data-act="tab:${t}">${ic(i)}<span>${l}</span></button>`).join('')}</div></div>`;
-  $('#lyv').hidden = false; paintLyDock(); getLyrics(it.k); getWave(it.k).then(paintLyDock);
+  el.hidden = false; if (over && !matchMedia('(prefers-reduced-motion:reduce)').matches) el.animate([{transform: 'translateY(26%)', opacity: 0}, {transform: 'none', opacity: 1}], {duration: 230, easing: 'cubic-bezier(.2,.75,.25,1)'});
+  paintLyDock(); getLyrics(it.k); getWave(it.k).then(paintLyDock);
 }
 function paintLyDock(){
   const s = lastState, it = s?.item, pp = $('#lyv .pp'); if (!pp || !it) return; setIcon(pp, s.playing || s.buffering ? 'pause' : 'play');
   const t = s.err || [s.dur ? fmt(s.dur / 1000) : '', quality(it)].filter(Boolean).join(' · '), m = $('#lyv .lh small'); if (m.textContent !== t) m.textContent = t;
 }
 function closeLy(){ if (!lyOpen) return; lyOpen = false; $('#app').classList.remove('ly-open'); $('#lyv').hidden = true; $('#lyv .fr').innerHTML = ''; }
-function lyBack(){ const f = lyFrom; closeLy(); if (f) openNp(); }
+function lyBack(){
+  if (!lyFrom || !lyOpen) return closeLy();
+  const el = $('#lyv'), n = $('#np'); lyOpen = false; $('#app').classList.remove('ly-open');
+  n.style.transition = 'none'; openNp(); n.style.transition = 'none'; n.offsetHeight; n.style.transition = '';
+  el.animate([{transform: 'none', opacity: 1}, {transform: 'translateY(26%)', opacity: 0}], {duration: 210, easing: 'cubic-bezier(.4,0,.8,.4)', fill: 'forwards'});
+  el.style.pointerEvents = 'none';   // a touch now is meant for the player
+  lyT = setTimeout(() => { if (lyOpen) return; el.hidden = true; $('#lyv .fr').innerHTML = ''; el.getAnimations().forEach(x => x.cancel()); }, 215);
+}
+// the top of the lyrics pulled down goes back to the player
+let lyPull = null;
+$('#lyv').addEventListener('pointerdown', e => { lyPull = e.isPrimary && e.target.closest('.lh') ? e.clientY : null; });
+$('#lyv').addEventListener('pointermove', e => { if (lyPull != null && e.clientY - lyPull > 45){ lyPull = null; longFired = true; lyBack(); } });
+['pointerup', 'pointercancel'].forEach(t => $('#lyv').addEventListener(t, () => { lyPull = null; }));
 function lyMenu(){
   const r = npLyr, sync = r?.kind === 'synced';
   openSheet(`<h3>가사</h3>${sync ? `<div class="lytools"><span>가사 싱크</span><button data-act="lyrMinus">-0.5초</button><button class="off" data-act="lyrZero">${offText(r)}</button><button data-act="lyrPlus">+0.5초</button></div>` : ''}
@@ -1146,7 +1162,6 @@ const ACTS = {
   lyMenu: () => lyMenu(),
   lyBack: () => lyBack(),
   lyNp: () => openNp(),
-  sleep: () => sleepSheet(),
   editPc: () => { setForm = true; setMsg = ''; render(); },
   cancelPc: () => { setForm = false; render(); },
   savePc: async () => { const host = $('#f-host').value.trim(), code = $('#f-code').value.replace(/\s/g, '');
