@@ -665,7 +665,7 @@ VIEWS.set = () => {
     if (!I.notif) h += `<button class="r" data-act="notifPerm"><p><b>알림 허용</b><span>화면이 꺼져도 재생을 조절하는 알림에 필요해요</span></p><em>허용</em></button>`;
     h += `</div>`;
   }
-  h += `<div class="h">화면</div><div class="card"><button class="r" data-act="ambToggle"><p><b>앰비언트 배경</b><span>앨범 커버 색이 배경에 은은하게 번져요</span></p><span class="tg${pref('ambient', true) ? ' on' : ''}"></span></button><button class="r" data-act="fontPick"><p><b>글꼴</b><span style="font-family:${FONTS.find(f => f[0] === fontNow())[2]}">${FONTS.find(f => f[0] === fontNow())[1]} · 가나다 ABC あいう</span></p><i class="ch">${ic('right')}</i></button></div>`;
+  h += `<div class="h">화면</div><div class="card"><button class="r" data-act="ambToggle"><p><b>앰비언트 배경</b><span>앨범 커버 색이 배경에 은은하게 번져요</span></p><span class="tg${pref('ambient', true) ? ' on' : ''}"></span></button><button class="r" data-act="fontPick"><p><b>글꼴</b><span style="font-family:${FONTS.find(f => f[0] === fontNow())[2]}">${FONTS.find(f => f[0] === fontNow())[1]} · 가나다 ABC あいう</span></p><i class="ch">${ic('right')}</i></button><button class="r" data-act="titleFont"><p><b>곡 제목 글꼴</b><span>${tfontNow()[1]} · 재생 화면과 가사 화면</span></p><i class="ch">${ic('right')}</i></button></div>`;
   h += `<div class="h">앱</div><div class="card"><button class="r" data-act="update"><p><b>${upd ? `새 버전 ${upd.number} 설치` : '업데이트 확인'}</b><span>${updBusy || `지금 버전 ${I.version}`}</span></p><i class="ch">${ic('right')}</i></button></div>`;
   return h + '</div>';
 };
@@ -1162,6 +1162,7 @@ const ACTS = {
   lyMenu: () => lyMenu(),
   lyBack: () => lyBack(),
   lyNp: () => openNp(),
+  titleFont: () => titleFontSheet(),
   editPc: () => { setForm = true; setMsg = ''; render(); },
   cancelPc: () => { setForm = false; render(); },
   savePc: async () => { const host = $('#f-host').value.trim(), code = $('#f-code').value.replace(/\s/g, '');
@@ -1211,6 +1212,20 @@ const FONTS = [['pretendard', 'Pretendard', '"Pretendard Variable",system-ui,san
 const fontNow = () => FONTS.some(f => f[0] === pref('font', 'pretendard')) ? pref('font', 'pretendard') : 'pretendard';
 function applyFont(){ document.documentElement.style.setProperty('--font', FONTS.find(f => f[0] === fontNow())[2]); }
 applyFont();
+// the song title on the player and the lyrics has a face of its own
+const TFONTS = [['same', '앱 글꼴과 같게', ''], ['mincho', '명조', '"T Mincho","T Mincho KR"|700|1.2'], ['kaisei', '장식 명조', '"T Kaisei","T Kaisei KR"|700|1.18'], ['maru', '둥근 글씨', '"T Maru","T Maru KR"|900|1.18'], ['poster', '포스터', '"T Dela","T Dela KR"|400|1.14']];
+const tfontNow = () => TFONTS.find(f => f[0] === pref('titleFont', 'same')) || TFONTS[0];
+function titleCss(){ if ($('#tcss')) return; const l = document.createElement('link'); l.id = 'tcss'; l.rel = 'stylesheet'; l.href = 'web/fonts/title.css'; document.head.append(l); }
+function applyTitleFont(){
+  const [fam, w, k] = tfontNow()[2].split('|'), r = document.documentElement.style; if (fam) titleCss();
+  r.setProperty('--tf', fam ? fam + ',var(--font)' : 'var(--font)'); r.setProperty('--tw', w || '680'); r.setProperty('--tk', k || '1');
+}
+applyTitleFont();
+function titleFontSheet(){
+  titleCss(); const name = lastState?.item?.t || '곡 제목 Title タイトル', now = tfontNow()[0];
+  openSheet(`<h3>곡 제목 글꼴</h3><div class="tfp">${TFONTS.map(([k, l, v]) => { const [fam, w, z] = v.split('|'); return `<button class="it" data-tf="${k}">${k === now ? ic('check') : '<span style="width:21px;flex:none"></span>'}<p><small>${l}</small><b class="one" style="font-family:${esc(fam ? fam + ',var(--font)' : 'var(--font)')};font-weight:${w || 680};font-size:${19 * (z || 1)}px">${esc(name)}</b></p></button>`; }).join('')}</div>`);
+  $('#sheet').onclick = e => { const x = e.target.closest('[data-tf]'); if (!x) return; setPref('titleFont', x.dataset.tf); applyTitleFont(); const y = scrollY; if (here().v === 'set'){ render(); scrollTo(0, y); } titleFontSheet(); };
+}
 function fontSheet(){
   openSheet(`<h3>글꼴</h3><div class="fontpick">${FONTS.map(f => `<button class="it" data-font="${f[0]}" style="font-family:${f[2]}">${f[0] === fontNow() ? ic('check') : '<span style="width:22px"></span>'}<b>${f[1]}</b><span class="sm">가나다 ABC あいう</span></button>`).join('')}</div>`);
   $('#sheet').onclick = e => { const b = e.target.closest('[data-font]'); if (!b) return; setPref('font', b.dataset.font); applyFont(); closeSheet(); render(); };
