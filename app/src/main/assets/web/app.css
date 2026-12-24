@@ -346,8 +346,10 @@ mark{background:none;color:var(--acc)}
 .dragging [data-mv]:not(.lift){transition:transform .18s cubic-bezier(.2,.75,.25,1)}
 .lift{z-index:5;background:#2A3142!important;border-radius:12px;box-shadow:0 10px 26px rgba(0,0,0,.5)}
 .pgs .lift,#rkb .lift{margin:0 -8px;padding:0 8px!important;width:calc(100% + 16px)}
-.grip{width:44px;height:48px;display:grid;place-items:center;flex:none;color:var(--dim);touch-action:none;margin:0 -12px 0 -4px}
-.q .x{margin-right:-8px}
+[data-dnd]:not(.mv) .grip{display:none}
+.mv .mo,.mv .x{display:none}
+.grip.none{visibility:hidden}
+.grip{width:48px;height:48px;display:grid;place-items:center;flex:none;color:var(--acc);touch-action:none;margin:0 -12px 0 -6px}
 .away{opacity:.42}
 /* pinching: the page stays put, the old words fade over the new */
 .lay{touch-action:pan-y}
@@ -357,3 +359,10 @@ mark{background:none;color:var(--acc)}
 .lay.gh.mix{z-index:0}.lay.gh.mix~.lay{position:relative;z-index:1}
 #np,#mini{touch-action:none}
 html{overflow-anchor:none}
+#mvbar{position:fixed;left:12px;right:12px;bottom:calc(var(--sb) + var(--dock) + 4px);z-index:18;display:flex;align-items:center;height:48px;padding:0 4px 0 16px;border-radius:14px;background:#2A3142;box-shadow:0 6px 20px rgba(0,0,0,.45);font-size:13.5px}
+#mvbar span{flex:1}#mvbar .lk{height:48px;padding:0 14px}
+#dl:not([hidden])~#mvbar{bottom:calc(var(--sb) + var(--dock) + 70px)}
+#app.np-open #mvbar,#app.ly-open #mvbar{display:none}
+#sheet .qh{position:sticky;top:-9px;z-index:6;display:flex;align-items:center;min-height:46px;padding:0 20px;background:var(--panel)}
+#sheet .qh h3{margin:0;flex:1}.qh span{font-size:12.5px;color:var(--dim)}.qh .lk{height:46px;padding:0 14px;margin-right:-14px}
+#view:has(.mv){padding-bottom:calc(var(--dock) + var(--sb) + 76px)}

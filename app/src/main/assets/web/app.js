@@ -198,6 +198,7 @@ function goTab(t){
   if (t === 'find' && here().v === 'search' && !here().q) $('#q')?.focus();
 }
 function back(){
+  if (moving){ setMoving(''); return true; }
   if (!$('#sheet').hidden){ closeSheet(); return true; }
   if (npOpen){ closeNp(); return true; }
   if (lyOpen){ lyBack(); return true; }
@@ -211,14 +212,25 @@ const TAB_IC = {home: ['home', '홈'], lib: ['grid', '보관함'], find: ['searc
 document.querySelectorAll('#tabs [data-tab]').forEach(b => { const [i, l] = TAB_IC[b.dataset.tab]; b.innerHTML = ic(i) + `<span>${l}</span>`; });
 function paintTabs(){ document.querySelectorAll('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab && !npOpen)); }
 
+// putting rows in order: a long press brings out the handles, and only a handle moves a row
+let moving = '', mvKey = '';   // '' | 'page' | 'queue'
+const viewKey = () => { const v = here(); return [tab, v.v, v.id || '', v.v === 'home' ? homeRank : v.n || 0].join('|'); };
+function setMoving(m){
+  const was = moving; moving = m; mvKey = viewKey();
+  document.querySelectorAll('[data-dnd]').forEach(b => b.classList.toggle('mv', b.dataset.dnd === 'queue' ? m === 'queue' : m === 'page'));
+  $('#mvbar').hidden = m !== 'page'; if (m === 'queue' || was === 'queue') queueHead();
+}
+const grip = `<span class="grip" aria-label="잡고 끌어서 옮기기">${ic('grip')}</span>`;
 function render(){
   paintTabs();
+  if (moving === 'page' && mvKey !== viewKey()) moving = '';   // another screen or another ranking: done
   const v = here(), el = $('#view');
   const fn = VIEWS[v.v] || VIEWS.home, q = document.activeElement?.id === 'q' ? document.activeElement.selectionStart : null;
   el.className = 'v-' + v.v;
   el.innerHTML = fn(v);
   if (q != null && $('#q')){ $('#q').focus(); $('#q').setSelectionRange(q, q); }   // redrawn while typing: the keyboard stays
   if (v.v === 'home') pagerHome();
+  document.querySelectorAll('#view [data-dnd]').forEach(b => b.classList.toggle('mv', moving === 'page')); $('#mvbar').hidden = moving !== 'page';
   if (v.v === 'album') needTags(v.k);
 }
 const headBig = (title, right = '') => `<div class="big"><h1 class="one">${esc(title)}</h1>${right}</div>`;
@@ -304,11 +316,11 @@ function rankItems(kind, per, onlyHere){
 }
 const rankTabs = n => `<div class="tabs rkt">${RANKS.map(([, l], x) => `<button data-rank="${x}" class="${x === n ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 const byPer = kind => kind === 'songs' || kind === 'albums';
-const perRow = kind => `<div class="per">${byPer(kind) ? PERS.map(([p, l]) => `<button data-per="${p}" class="${p === rankPer ? 'on' : ''}">${l}</button>`).join('') : `<span>별점이 높은 순서${canEdit() ? ' · 같은 별점은 꾹 눌러서 옮겨요' : ''}</span>`}</div>`;
+const perRow = kind => `<div class="per">${byPer(kind) ? PERS.map(([p, l]) => `<button data-per="${p}" class="${p === rankPer ? 'on' : ''}">${l}</button>`).join('') : `<span>별점이 높은 순서${canEdit() ? ' · 꾹 눌러서 순서 바꾸기' : ''}</span>`}</div>`;
 function rankRows(kind, list, onlyHere, whole, per = rankPer){
   if (!list.length) return `<p class="empty">${onlyHere ? '폰에 있는 것 중에는 아직 없어요.' : kind === 'rated' ? '별점을 매긴 곡이 아직 없어요.' : kind === 'arated' ? '별점을 매긴 앨범이 아직 없어요.' : per === 'all' ? '들은 기록이 아직 없어요.' : per === 'day' ? '오늘은 들은 곡이 아직 없어요.' : `${PERS.find(p => p[0] === per)[1]}에는 들은 곡이 아직 없어요.`}</p>`;
-  return `<div class="rows sm" data-rk="${kind}"${canEdit() && !byPer(kind) ? ` data-dnd="${kind}"` : ''}>${list.map((x, n) => { const mv = byPer(kind) ? '' : `data-mv="${esc(x.t ? x.t.k : x.a.k)}" data-g="${x.v}"`, lead = `<i class="rk${n < 3 ? ' f' : ''}">${n + 1}</i>`, end = x.v ? `<span class="rs">${starHtml(x.v, 's-sm')}</span>` : `<em class="cnt">${x.n}회</em>`;
-    return x.t ? songRow(x.t, {ctx: 'rank', lead, end, mv}) : `<button class="row${away(...x.a.tracks)}" data-album="${esc(x.a.k)}" ${mv}>${lead}${cvHtml(x.a)}<p><b class="one">${esc(x.a.l ? x.a.t + ' 개별곡' : x.a.t)}</b><span class="one">${esc(x.a.ar || '')}</span></p>${end}</button>`; }).join('')}</div>`
+  return `<div class="rows sm" data-rk="${kind}"${canEdit() && !byPer(kind) ? ` data-dnd="${kind}"` : ''}>${list.map((x, n) => { const gr = byPer(kind) ? '' : list.some((y, m) => m !== n && y.v === x.v) ? grip : '<span class="grip none"></span>', mv = byPer(kind) ? '' : `data-mv="${esc(x.t ? x.t.k : x.a.k)}" data-g="${x.v}"`, lead = `<i class="rk${n < 3 ? ' f' : ''}">${n + 1}</i>`, end = x.v ? `<span class="rs">${starHtml(x.v, 's-sm')}</span>` : `<em class="cnt">${x.n}회</em>`;
+    return x.t ? songRow(x.t, {ctx: 'rank', lead, end: end + gr, mv}) : `<button class="row${away(...x.a.tracks)}" data-album="${esc(x.a.k)}" ${mv}>${lead}${cvHtml(x.a)}<p><b class="one">${esc(x.a.l ? x.a.t + ' 개별곡' : x.a.t)}</b><span class="one">${esc(x.a.ar || '')}</span></p>${end}${gr}</button>`; }).join('')}</div>`
     + (whole ? '' : `<button class="all" data-act="rank">전체 순위 보기${ic('right')}</button>`);
 }
 VIEWS.rank = v => {
@@ -472,7 +484,7 @@ function pzEnd(go, now){
   pzRun = requestAnimationFrame(step);
 }
 
-// hold a row and drag it: the order of songs with the same stars, a playlist, the queue
+// dragging a row by its handle: songs with the same stars, a playlist, the queue
 let dnd = null;
 function dndStart(row, y){
   const box = row.closest('[data-dnd]'); if (!box || dnd) return false;
@@ -495,7 +507,7 @@ function dndPaint(){
 // near the top or the bottom the list rolls on by itself
 function dndRoll(){
   const d = dnd; if (!d || d.end) return;
-  const sheet = d.sc.id === 'sheet', top = sheet ? d.sc.getBoundingClientRect().top + 60 : 90, bot = sheet ? innerHeight - 70 : $('#dock').getBoundingClientRect().top - 30;
+  const sheet = d.sc.id === 'sheet', top = sheet ? d.sc.getBoundingClientRect().top + 60 : 90, bot = sheet ? innerHeight - 70 : $('#mvbar').getBoundingClientRect().top - 24;
   const v = d.y < top ? -(top - d.y) : d.y > bot ? d.y - bot : 0;
   if (v && d.moved){ d.sc.scrollTop += Math.max(-13, Math.min(13, v / 5)); dndPaint(); }
   d.raf = requestAnimationFrame(dndRoll);
@@ -506,8 +518,7 @@ function dndEnd(ok){
   d.row.style.transition = 'transform .16s cubic-bezier(.2,.75,.25,1)'; d.row.style.transform = d.moved ? `translateY(${d.tops[to] - d.tops[d.from]}px)` : '';
   setTimeout(() => {
     dnd = null; d.box.classList.remove('dragging'); d.row.classList.remove('lift'); d.row.style.transition = ''; d.rows.forEach(x => x.style.transform = '');
-    if (!d.moved){ if (ok && d.row.dataset.play) trackSheet(d.row.dataset.play); return; }
-    if (to === d.from) return;
+    if (!d.moved || to === d.from) return;
     const k = d.row.dataset.mv, ref = d.rows[to].dataset.mv, after = to > d.from ? 1 : 0;
     if (d.kind === 'queue'){ cmd('move', k + ',' + ref); const y = d.sc.scrollTop, r = d.rows[to]; if (after) r.after(d.row); else r.before(d.row); setTimeout(() => { if (d.box.isConnected && !dnd) queueSheet(y); }, 180); return; }
     if (d.kind === 'list') op({t: 'listMove', id: here().id, k, ref, after}); else op({t: 'order', a: d.kind === 'arated' ? 1 : 0, k, ref, after});
@@ -605,7 +616,7 @@ VIEWS.list = v => {
   if (!l) return backLink('재생목록') + noLib();
   const ts = l.items.map(k => tracks.get(k)).filter(Boolean);
   return backLink('재생목록', canEdit() ? icb('listMenu', 'more', '재생목록 메뉴') : '') + headBig(l.name) + `<div class="acts">${icb('shuffleList', 'shuffle', '셔플')}${allHere(ts) ? `<span class="ico">${have}</span>` : icb('getList', 'save', '폰에 받기')}<span class="one">${listSub(l)}</span>${playBtn('playList')}</div>`
-    + `<div class="rows"${canEdit() ? ' data-dnd="list"' : ''}>${ts.map(t => songRow(t, {ctx: 'list', mv: `data-mv="${esc(t.k)}"`})).join('')}</div>`
+    + `<div class="rows"${canEdit() ? ' data-dnd="list"' : ''}>${ts.map(t => songRow(t, {ctx: 'list', mv: `data-mv="${esc(t.k)}"`, end: rowStars(t.k) + moreBtn(t.k) + grip})).join('')}</div>`
     + (ts.length ? '' : '<p class="empty">아직 곡이 없어요.<br>곡의 메뉴에서 「재생목록에 넣기」를 누르면 들어가요.</p>');
 };
 
@@ -906,7 +917,7 @@ let sheetT = 0;
 function openSheet(html, kind){ $('#sheet').className = kind || ''; $('#sheet').innerHTML = (kind ? '' : '<div class="grab"></div>') + html; $('#sheet').hidden = $('#sheet-bg').hidden = false; $('#sheet').onclick = null;
   // the tap that opened it must not count as a tap on it
   clearTimeout(sheetT); for (const x of ['#sheet', '#sheet-bg']) $(x).style.pointerEvents = 'none'; sheetT = setTimeout(() => { for (const x of ['#sheet', '#sheet-bg']) $(x).style.pointerEvents = ''; }, 120); }
-function closeSheet(){ $('#sheet').hidden = $('#sheet-bg').hidden = true; $('#sheet').innerHTML = ''; }
+function closeSheet(){ if (moving === 'queue') moving = ''; $('#sheet').hidden = $('#sheet-bg').hidden = true; $('#sheet').innerHTML = ''; }
 $('#sheet-bg').onclick = closeSheet;
 // a song's menu: ⋮, a long press, or the cover on the player
 function trackSheet(k, playing){
@@ -952,9 +963,10 @@ function newList(keys = []){
 }
 function listSheet(){
   const l = lib?.lists.find(x => x.id === here().id); if (!l) return;
-  openSheet(`<h3>${esc(l.name)}</h3><button class="it" data-s="name">${ic('list')}이름 바꾸기</button><button class="it" data-s="q">${ic('plus')}큐에 넣기</button>`);
+  openSheet(`<h3>${esc(l.name)}</h3><button class="it" data-s="name">${ic('list')}이름 바꾸기</button>${l.items.length > 1 ? `<button class="it" data-s="mv">${ic('grip')}순서 바꾸기</button>` : ''}<button class="it" data-s="q">${ic('plus')}큐에 넣기</button>`);
   $('#sheet').onclick = e => { const x = e.target.closest('[data-s]'); if (!x) return; closeSheet();
     if (x.dataset.s === 'name') return listRename(l);
+    if (x.dataset.s === 'mv') return setMoving('page');
     const ts = l.items.map(k => tracks.get(k)).filter(Boolean); if (!ts.length) return;
     if (!lastState?.item) playList(ts, 0, false); else { cmd('addEnd', JSON.stringify(ts.map(itemOf))); toast(`큐 끝에 ${ts.length}곡을 넣었어요`); } };
 }
@@ -964,11 +976,12 @@ function listRename(l){
   $('#sheet').onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; const name = $('#nl').value.trim(); closeSheet();
     if (b.dataset.n !== '1' || !name || name === l.name) return; op({t: 'listName', id: l.id, name}); render(); };
 }
+function queueHead(){ const h = $('#sheet .qh'); if (h) h.innerHTML = `<h3>지금 재생 큐 · ${queueNow().items.length}곡</h3>${moving === 'queue' ? '<button class="lk" data-mvdone>완료</button>' : queueNow().items.length > 1 ? '<span>꾹 눌러서 순서 바꾸기</span>' : ''}`; }
 function queueSheet(keep){
   const q = queueNow();
   if (!q.items.length){ openSheet(`<h3>지금 재생 큐</h3><p class="txt">비어 있어요. 앨범이나 곡을 누르면 채워져요.</p>`); return; }
-  openSheet(`<h3>지금 재생 큐 · ${q.items.length}곡</h3><div class="q" data-dnd="queue">${q.items.map((it, n) => `<div class="tr${n === q.pos ? ' now' : ''}" data-jump="${n}" data-mv="${n}"><em>${n + 1}</em><p><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' - '))}</span></p>${n === q.pos ? '' : `<button class="x" data-rm="${n}" aria-label="빼기">${ic('x')}</button>`}<span class="grip" aria-label="끌어서 옮기기">${ic('grip')}</span></div>`).join('')}</div>`);
-  $('#sheet').onclick = e => { if (longFired || e.target.closest('.grip')) return; const rm = e.target.closest('[data-rm]'); if (rm){ cmd('remove', rm.dataset.rm); const y = $('#sheet').scrollTop; setTimeout(() => queueSheet(y), 150); return; }
+  openSheet(`<div class="qh"></div><div class="q${moving === 'queue' ? ' mv' : ''}" data-dnd="queue">${q.items.map((it, n) => `<div class="tr${n === q.pos ? ' now' : ''}" data-jump="${n}" data-mv="${n}"><em>${n + 1}</em><p><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' - '))}</span></p>${n === q.pos ? '' : `<button class="x" data-rm="${n}" aria-label="빼기">${ic('x')}</button>`}${grip}</div>`).join('')}</div>`); queueHead();
+  $('#sheet').onclick = e => { if (longFired || e.target.closest('.grip')) return; if (e.target.closest('[data-mvdone]')) return setMoving(''); if (moving === 'queue') return; const rm = e.target.closest('[data-rm]'); if (rm){ cmd('remove', rm.dataset.rm); const y = $('#sheet').scrollTop; setTimeout(() => queueSheet(y), 150); return; }
     const j = e.target.closest('[data-jump]'); if (j){ cmd('jump', j.dataset.jump); closeSheet(); } };
   if (keep != null){ $('#sheet').scrollTop = keep; return; }
   requestAnimationFrame(() => { const now = $('#sheet .tr.now'); if (now) $('#sheet').scrollTop = now.offsetTop - 120; });
@@ -1000,7 +1013,9 @@ document.addEventListener('pointerdown', e => {
   longFired = false;   // a long press may end without a click: the next tap must count
   if (e.target.closest('.grip,.mo,.x')) return;
   const el = e.target.closest('[data-dnd] [data-mv]') || e.target.closest('[data-long]'); if (!el) return; longStart = [e.clientX, e.clientY]; clearTimeout(longT);
-  const y = e.clientY; if (el.closest('[data-dnd]') && el.dataset.mv != null){ longT = setTimeout(() => dndStart(el, y), 380); return; }
+  const box = el.closest('[data-dnd]');
+  if (box && el.dataset.mv != null && box.querySelectorAll('[data-mv]').length > 1){ const m = box.dataset.dnd === 'queue' ? 'queue' : 'page'; if (moving !== m) longT = setTimeout(() => { longFired = true; navigator.vibrate?.(12); setMoving(m); }, 420); return; }
+  if (!el.dataset.play) return;
   longT = setTimeout(() => { longFired = true; navigator.vibrate?.(12); trackSheet(el.dataset.play); }, 480);
 });
 document.addEventListener('pointermove', e => { if (longStart && Math.hypot(e.clientX - longStart[0], e.clientY - longStart[1]) > 10){ clearTimeout(longT); longStart = null; } });
@@ -1068,6 +1083,8 @@ onEv('install', d => { updBusy = `받는 중… ${Math.round(d.done / Math.max(1
 document.addEventListener('click', e => {
   if (longFired){ longFired = false; e.preventDefault(); e.stopPropagation(); return; }
   const t = e.target;
+  if (t.closest('[data-mvdone]')) return setMoving('');
+  const mr = moving === 'page' && t.closest('.mv [data-mv]'); if (mr){ if (mr.dataset.play && !t.closest('.grip')) trackSheet(mr.dataset.play); return; }
   const act = t.closest('[data-act]'); if (act){ const a = act.dataset.act; if (a.startsWith('tab:')) return goTab(a.slice(4)); ACTS[a]?.(); return; }
   const pk = t.closest('[data-pick]'); if (pk){ const [k, side] = pk.dataset.pick.split('|'); syncPick[k] = side; conflictSheet(); return; }
   const fl = t.closest('[data-flag]'); if (fl){ const I = info(), k = fl.dataset.flag; SA?.setFlag(k, !I[k]); render(); return; }
