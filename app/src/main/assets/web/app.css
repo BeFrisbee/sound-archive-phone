@@ -94,7 +94,9 @@ mark{background:none;color:var(--acc)}
 .stars.live::after{content:"";position:absolute;inset:-11px -6px}
 
 /* covers in a row or a grid */
-.four{display:grid;align-items:start;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:0 16px}
+.car{display:flex;align-items:flex-start;gap:10px;overflow-x:auto;padding:0 16px;scroll-padding:0 16px;scroll-snap-type:x proximity;scrollbar-width:none;overscroll-behavior-x:contain}
+.car::-webkit-scrollbar{display:none}
+.car .card{flex:0 0 calc((100vw - 56px) / 4.3);scroll-snap-align:start}
 .grid{display:grid;align-items:start;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 12px;padding:6px 16px 0}
 .card{text-align:left;min-width:0;display:block}
 .card .cw{display:block;position:relative}
@@ -124,11 +126,11 @@ mark{background:none;color:var(--acc)}
 .rows.sm p b{font-size:14px;font-weight:550}.rows.sm p span{font-size:12px}
 .pgs .row,#rkb .row{padding:0}
 
-/* the four rankings, side by side */
-.pgs{display:flex;gap:22px;overflow-x:auto;padding-left:16px;scroll-padding-left:16px;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
+/* the periods of a ranking, side by side: the next one stays wholly off the screen */
+.pgs{display:flex;gap:32px;overflow-x:auto;padding-left:16px;scroll-padding-left:16px;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
 .pgs::-webkit-scrollbar{display:none}
-.pgs::after{content:"";flex:0 0 16px}
-.pg{flex:0 0 calc(100vw - 54px);min-width:0;scroll-snap-align:start;scroll-snap-stop:always}
+.pgs::after{content:"";flex:0 0 16px;margin-left:-32px}
+.pg{flex:0 0 calc(100vw - 32px);min-width:0;scroll-snap-align:start;scroll-snap-stop:always}
 .all{display:flex;align-items:center;gap:2px;height:44px;font-size:12.5px;color:var(--muted)}
 .all svg.i{width:14px;height:14px}
 

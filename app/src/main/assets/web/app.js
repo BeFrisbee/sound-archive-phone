@@ -249,15 +249,16 @@ VIEWS.home = () => {
   if (off){
     const here4 = lib.albums.filter(a => a.tracks.some(t => local.has(t.k))), rec = new Map(recentAlbums(400).map(([a], n) => [a, n]));
     here4.sort((x, y) => (rec.get(x) ?? 1e9) - (rec.get(y) ?? 1e9));
-    if (here4.length) h += `<div class="sec"><b>폰에 있는 앨범</b><button class="lk" data-act="phoneAlbums">${here4.length}장</button></div><div class="four">${here4.slice(0, 4).map(a => albCard(a, a.ar || '')).join('')}</div>`;
+    if (here4.length) h += `<div class="sec"><b>폰에 있는 앨범</b><button class="lk" data-act="phoneAlbums">${here4.length}장</button></div><div class="car">${here4.slice(0, 20).map(a => albCard(a, a.ar || '')).join('')}</div>`;
     const ls2 = lib.lists.map(l => [l, l.items.filter(k => local.has(k)).length]).filter(x => x[1]).slice(0, 3);
     if (ls2.length) h += `<div class="sec"><b>재생목록</b><button class="lk" data-act="tab:lists">모두 보기</button></div><div class="rows sm">${ls2.map(([l, n]) => `<button class="row" data-list="${esc(l.id)}">${cvHtml(l.items.map(k => tracks.get(k)).find(Boolean)?.a)}<p><b class="one">${esc(l.name)}</b><span>${n === l.items.length ? `${n}곡 모두 폰에 있어요` : `${l.items.length}곡 중 ${n}곡이 폰에 있어요`}</span></p></button>`).join('')}</div>`;
   } else {
-    const rec = recentAlbums(4);
-    if (rec.length) h += `<div class="sec"><b>최근 들은 앨범</b><button class="lk" data-act="recent">전체</button></div><div class="four">${rec.map(([a, d]) => albCard(a, a.ar || agoText(d))).join('')}</div>`;
+    const rec = recentAlbums(20);
+    if (rec.length) h += `<div class="sec"><b>최근 들은 앨범</b><button class="lk" data-act="recent">전체</button></div><div class="car">${rec.map(([a, d]) => albCard(a, a.ar || agoText(d))).join('')}</div>`;
   }
-  // the four rankings side by side: swipe the list, or tap a name
-  h += rankTabs(homeRank) + `<div class="pgs" id="pgs">${RANKS.map(([kind]) => `<div class="pg">${perRow(kind)}${rankRows(kind, rankItems(kind, rankPer, off).slice(0, 5), off)}</div>`).join('')}</div>`;
+  // a tap picks the ranking; a swipe goes through its periods
+  const kind = RANKS[homeRank][0];
+  h += rankTabs(homeRank) + `<div class="pad">${perRow(kind)}</div><div class="pgs" id="pgs">${(byPer(kind) ? PERS.map(p => p[0]) : [rankPer]).map(per => `<div class="pg">${rankRows(kind, rankItems(kind, per, off).slice(0, 5), off, false, per)}</div>`).join('')}</div>`;
   return h;
 };
 const todayOn = () => !!today && nowKey() === today.k && !!(lastState.playing || lastState.buffering);
@@ -284,9 +285,10 @@ function rankItems(kind, per, onlyHere){
   return out.slice(0, 100);
 }
 const rankTabs = n => `<div class="tabs rkt">${RANKS.map(([, l], x) => `<button data-rank="${x}" class="${x === n ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-const perRow = kind => `<div class="per">${kind === 'songs' || kind === 'albums' ? PERS.map(([p, l]) => `<button data-per="${p}" class="${p === rankPer ? 'on' : ''}">${l}</button>`).join('') : '<span>별점이 높은 순서</span>'}</div>`;
-function rankRows(kind, list, onlyHere, whole){
-  if (!list.length) return `<p class="empty">${onlyHere ? '폰에 있는 것 중에는 아직 없어요.' : kind === 'rated' ? '별점을 매긴 곡이 아직 없어요.' : kind === 'arated' ? '별점을 매긴 앨범이 아직 없어요.' : rankPer === 'all' ? '들은 기록이 아직 없어요.' : `${PERS.find(p => p[0] === rankPer)[1]}에는 들은 곡이 아직 없어요.`}</p>`;
+const byPer = kind => kind === 'songs' || kind === 'albums';
+const perRow = kind => `<div class="per">${byPer(kind) ? PERS.map(([p, l]) => `<button data-per="${p}" class="${p === rankPer ? 'on' : ''}">${l}</button>`).join('') : '<span>별점이 높은 순서</span>'}</div>`;
+function rankRows(kind, list, onlyHere, whole, per = rankPer){
+  if (!list.length) return `<p class="empty">${onlyHere ? '폰에 있는 것 중에는 아직 없어요.' : kind === 'rated' ? '별점을 매긴 곡이 아직 없어요.' : kind === 'arated' ? '별점을 매긴 앨범이 아직 없어요.' : per === 'all' ? '들은 기록이 아직 없어요.' : per === 'day' ? '오늘은 들은 곡이 아직 없어요.' : `${PERS.find(p => p[0] === per)[1]}에는 들은 곡이 아직 없어요.`}</p>`;
   return `<div class="rows sm" data-rk="${kind}">${list.map((x, n) => { const lead = `<i class="rk${n < 3 ? ' f' : ''}">${n + 1}</i>`, end = x.v ? `<span class="rs">${starHtml(x.v, 's-sm')}</span>` : `<em class="cnt">${x.n}회</em>`;
     return x.t ? songRow(x.t, {ctx: 'rank', lead, end}) : `<button class="row" data-album="${esc(x.a.k)}">${lead}${cvHtml(x.a)}<p><b class="one">${esc(x.a.l ? x.a.t + ' 개별곡' : x.a.t)}</b><span class="one">${esc(x.a.ar || '')}</span></p>${end}</button>`; }).join('')}</div>`
     + (whole ? '' : `<button class="all" data-act="rank">전체 순위 보기${ic('right')}</button>`);
@@ -297,18 +299,25 @@ VIEWS.rank = v => {
   const off = libFrom === 'cache';
   return h + `<div class="pad" id="rkb">${perRow(kind)}${rankRows(kind, rankItems(kind, rankPer, off), off, true)}</div>`;
 };
-// the pages on the home screen: the names above follow the finger
-let pgTouch = 0;
+// the periods on the home screen: the name above follows the finger
+let pgTouch = 0, carX = 0;
 const pgStep = () => { const p = $('#pgs')?.children; return p?.length > 1 ? p[1].offsetLeft - p[0].offsetLeft : 1; };
+const perAt = () => Math.max(0, PERS.findIndex(p => p[0] === rankPer));
+function setPer(p){ rankPer = p; setPref('rankPer', p); document.querySelectorAll('#view .per button').forEach(b => b.classList.toggle('on', b.dataset.per === p)); }
 function pagerHome(){
-  const el = $('#pgs'); if (!el) return;
-  el.scrollLeft = homeRank * pgStep();
-  el.addEventListener('scroll', () => { pgTouch = Date.now(); const n = Math.max(0, Math.min(3, Math.round(el.scrollLeft / pgStep()))); if (n !== homeRank){ homeRank = n; document.querySelectorAll('#view .rkt button').forEach((b, x) => b.classList.toggle('on', x === n)); } }, {passive: true});
+  const car = $('#view .car'); if (car){ car.scrollLeft = carX; car.addEventListener('scroll', () => { carX = car.scrollLeft; pgTouch = Date.now(); }, {passive: true}); }
+  const el = $('#pgs'); if (!el || el.children.length < 2) return;
+  el.scrollLeft = perAt() * pgStep();
+  el.addEventListener('scroll', () => { pgTouch = Date.now(); const n = Math.max(0, Math.min(PERS.length - 1, Math.round(el.scrollLeft / pgStep()))); if (PERS[n][0] !== rankPer) setPer(PERS[n][0]); }, {passive: true});
   el.addEventListener('touchstart', () => { pgTouch = Date.now(); }, {passive: true});
 }
 function pickRank(n){
-  if (here().v === 'home'){ $('#pgs')?.scrollTo({left: n * pgStep(), behavior: 'smooth'}); return; }
-  const dir = n > (here().n || 0) ? 1 : -1; here().n = n; render(); scrollTo(0, 0); slideIn('#rkb', dir);
+  if (here().v === 'home'){ homeRank = n; const y = scrollY; render(); scrollTo(0, y); return; }
+  here().n = n; render(); scrollTo(0, 0);
+}
+function pickPer(p){
+  if (here().v === 'home'){ $('#pgs')?.scrollTo({left: PERS.findIndex(x => x[0] === p) * pgStep(), behavior: 'smooth'}); return; }
+  const dir = PERS.findIndex(x => x[0] === p) > perAt() ? 1 : -1; setPer(p); render(); scrollTo(0, 0); slideIn('#rkb .rows,#rkb .empty', dir);
 }
 const slideIn = (sel, dir) => document.querySelector(sel)?.animate([{transform: `translateX(${dir * 24}%)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: 240, easing: 'cubic-bezier(.2,.75,.25,1)'});
 
@@ -410,7 +419,7 @@ document.addEventListener('touchend', e => {
   if (!swipe || pinch) { swipe = null; return; }
   const p = e.changedTouches[0], dx = p.clientX - swipe.x, dy = p.clientY - swipe.y; swipe = null;
   if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 2) return;
-  if (here().v === 'rank'){ const n = (here().n || 0) + (dx < 0 ? 1 : -1); if (n >= 0 && n < RANKS.length) pickRank(n); return; }
+  if (here().v === 'rank'){ const n = perAt() + (dx < 0 ? 1 : -1); if (byPer(RANKS[here().n || 0][0]) && PERS[n]) pickPer(PERS[n][0]); return; }
   const cur = here().mode || pref('libMode', 'folders'), k = MODES.findIndex(m => m[0] === cur), nk = k + (dx < 0 ? 1 : -1);
   if (nk < 0 || nk >= MODES.length) return;
   switchMode(MODES[nk][0], dx < 0 ? 1 : -1);
@@ -913,7 +922,7 @@ document.addEventListener('click', e => {
   const pk = t.closest('[data-pick]'); if (pk){ const [k, side] = pk.dataset.pick.split('|'); syncPick[k] = side; conflictSheet(); return; }
   const fl = t.closest('[data-flag]'); if (fl){ const I = info(), k = fl.dataset.flag; SA?.setFlag(k, !I[k]); render(); return; }
   const md = t.closest('[data-mode]'); if (md){ setPref('libMode', md.dataset.mode); here().mode = md.dataset.mode; render(); return; }
-  const pr = t.closest('[data-per]'); if (pr){ rankPer = pr.dataset.per; setPref('rankPer', rankPer); render(); return; }
+  const pr = t.closest('[data-per]'); if (pr) return pickPer(pr.dataset.per);
   const rk = t.closest('[data-rank]'); if (rk) return pickRank(+rk.dataset.rank);
   const dc = t.closest('[data-disc]'); if (dc){ here().disc = +dc.dataset.disc; render(); return; }
   const mo = t.closest('[data-more]'); if (mo) return trackSheet(mo.dataset.more);
