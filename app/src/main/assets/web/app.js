@@ -91,6 +91,7 @@ function buildLib(j){
     a.tracks.forEach(t => tracks.set(t.k, t));
     albumsByKey.set(a.k, a);
   }
+  setLocal();
   // the folders, built from the album paths: a folder holds sub-folders and the albums right in it
   tree = {name: lib.root || '음악', path: [], kids: new Map(), albums: []};
   for (const a of lib.albums){
@@ -134,7 +135,10 @@ function applyOp(o){
 }
 function applyPending(){ exSet = new Set(lib.ex || []); for (const o of pendingOps) applyOp(o); }
 async function loadPending(){ try{ pendingOps = SA ? (await run('pending')) : []; }catch{ pendingOps = []; } }
-async function loadLocal(){ try{ local = new Set(SA ? (await run('local')) : []); }catch{ local = new Set(); } }
+let localRaw = [];
+async function loadLocal(){ try{ localRaw = SA ? (await run('local')) : []; }catch{ localRaw = []; } setLocal(); }
+// the phone sees no difference between big and small letters in names, so a song counts as here even when only those differ
+function setLocal(){ if (!lib){ local = new Set(localRaw); return; } let low; local = new Set(localRaw.map(k => tracks.has(k) ? k : (low ||= new Map([...tracks.keys()].map(x => [x.toLowerCase(), x]))).get(k.toLowerCase()) || k)); }
 
 let fingers = 0;
 ['touchstart', 'touchend', 'touchcancel'].forEach(t => document.addEventListener(t, e => { fingers = e.touches.length; }, {capture: true, passive: true}));
@@ -652,7 +656,8 @@ VIEWS.set = () => {
   h += `</div><div class="h">재생과 받기</div><div class="card">
       <button class="r" data-flag="warnData"><p><b>데이터로 들을 때 먼저 묻기</b><span>FLAC은 한 곡에 30~40MB예요</span></p><span class="tg${I.warnData ? ' on' : ''}"></span></button>
       <button class="r" data-flag="wifiOnly"><p><b>와이파이에서만 받기</b></p><span class="tg${I.wifiOnly ? ' on' : ''}"></span></button>
-      <button class="r" data-act="phoneView"><p><b>폰에 받은 음악</b><span>${local.size}곡 · Music 폴더</span></p><i class="ch">${ic('right')}</i></button>`;
+      <button class="r" data-act="phoneView"><p><b>폰에 받은 음악</b><span>${local.size}곡 · Music 폴더</span></p><i class="ch">${ic('right')}</i></button>
+      <button class="r" data-act="tidyView"><p><b>폰 음악 정리</b><span>원래 폰에 있던 곡을 PC와 같은 폴더로 옮겨요</span></p><i class="ch">${ic('right')}</i></button>`;
   h += `</div><div class="h">Poweramp 동기화</div><div class="card">`;
   if (!I.pa) h += `<div class="r"><p><b>Poweramp가 없어요</b><span>Poweramp를 설치하면 별점·들은 횟수·재생목록을 맞춰요.</span></p></div>`;
   else h += `<button class="r" data-flag="autoSync"><p><b>자동으로 동기화하기</b><span>앱을 열 때 · 와이파이에서 3시간마다</span></p><span class="tg${I.autoSync ? ' on' : ''}"></span></button>
@@ -1107,6 +1112,150 @@ function removeLocal(keys, name){
     try{ const got = await run('delete', keys.filter(k => local.has(k))); await loadLocal(); render(); toast(`${got}곡을 지웠어요`); }catch(err){ toast(err.message, 4000); } };
 }
 
+/* ---------- songs that were on the phone before: moved into the PC's folders ---------- */
+let td = null, tdBusy = '', tdInfo = {n: 0};
+const baseOf = s => s.slice(s.lastIndexOf('/') + 1), dirOf = s => s.includes('/') ? s.slice(0, s.lastIndexOf('/')) : '';
+const flat = s => (s || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+const bareName = s => baseOf(s).replace(/\.[^.]+$/, '').normalize('NFKC').replace(/^\s*(?:(?:cd|disc)?\s*\d{1,2}\s*[-_.]\s*)?\d{1,3}\s*[-_.)]+\s*(?=\S)/i, '');
+/* files: what the phone has ({p, s, t, al, ar, no, d}); sizes: Map key → bytes on the PC, null when it could not be asked.
+   Sorted into: move (certain), check (the user picks), dup (the song is in its place already), fmt (same song, other format), none (not on the PC). */
+function tidyMatch(files, sizes){
+  const byT = new Map(), byN = new Map(), byS = new Map(), low = new Map(), taken = new Map();
+  const put = (m, k, t) => { if (k){ const l = m.get(k); l ? l.push(t) : m.set(k, [t]); } };
+  for (const t of tracks.values()){ put(byT, flat(t.t), t); put(byN, flat(bareName(t.k)), t); low.set(t.k.toLowerCase(), t.k); const z = sizes?.get(t.k); if (z) put(byS, z + extOf(t.k), t); }
+  const out = {move: [], check: [], dup: [], fmt: [], none: [], placed: 0}, rest = [];
+  for (const f of files){ const k = f.p.startsWith('Music/') ? low.get(f.p.slice(6).toLowerCase()) : null; if (k){ taken.set(k, f); out.placed++; } else rest.push(f); }
+  const found = rest.map(f => {
+    const title = flat(f.t), name = flat(bareName(f.p)), x = extOf(f.p), sec = f.d / 1000;
+    const cand = new Set([...(byT.get(title) || []), ...(byT.get(name) || []), ...(byN.get(name) || []), ...(byN.get(title) || []), ...(byS.get(f.s + x) || [])]);
+    const l = [...cand].map(t => {
+      const same = extOf(t.k) === x, S = same && sizes?.get(t.k) === f.s, T = !!title && title === flat(t.t), N = !!name && (name === flat(bareName(t.k)) || name === flat(t.t));
+      const known = sec > 0 && t.dur > 0, off = known ? Math.abs(sec - t.dur) : 0, L = known && off <= 2.5, far = known && off > 6;
+      const AL = !!f.al && flat(f.al) === flat(t.a.t) || flat(baseOf(dirOf(f.p))) === flat(baseOf(dirOf(t.k))) && !!flat(baseOf(dirOf(t.k))), AR = !!f.ar && (flat(f.ar) === flat(t.ar) || flat(f.ar) === flat(t.a.ar)), O = f.no > 0 && f.no === t.no;
+      const sure = !far && (S && (T || N || L || AL) || L && (T || N) && AL || !known && T && AL && AR && !(f.no > 0 && t.no > 0 && f.no !== t.no));
+      return {t, same, S, sure, sc: S * 8 + (T || N) * 4 + L * 3 + AL * 3 + AR * 2 + O + same * .5 - far * 5};
+    }).sort((a, b) => b.sc - a.sc);
+    return {f, l};
+  });
+  // the closest file gets the place when two phone files are the same song
+  found.sort((a, b) => (b.l[0]?.sc || 0) - (a.l[0]?.sc || 0));
+  for (const {f, l} of found){
+    if (!l.length){ out.none.push(f); continue; }
+    let sure = l.filter(c => c.sure && c.same); if (!sure.length) sure = l.filter(c => c.sure);
+    const top = sure[0], one = top && !(sure[1] && top.sc - sure[1].sc < 1);
+    if (one){
+      if (taken.has(top.t.k)) out.dup.push({f, t: top.t, sure: true});
+      else if (top.same){ taken.set(top.t.k, f); out.move.push({f, t: top.t}); }
+      else out.fmt.push({f, t: top.t});
+      continue;
+    }
+    const open = (sure.length ? sure : l).filter(c => c.same && !taken.has(c.t.k)), other = l.find(c => !c.same && !taken.has(c.t.k) && c.sc >= 7);
+    if (open.length) out.check.push({f, l: open.slice(0, 40).map(c => c.t), pick: ''});
+    else if (other) out.fmt.push({f, t: other.t});
+    else if (l.some(c => taken.has(c.t.k) && c.sc >= 4)) out.dup.push({f, t: l.find(c => taken.has(c.t.k)).t, sure: sure.length > 0});
+    else out.none.push(f);
+  }
+  out.move.sort((a, b) => a.t.k < b.t.k ? -1 : 1);
+  return out;
+}
+function tidyGroups(list, keyOf){ const m = new Map(); for (const x of list){ const k = keyOf(x); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return [...m]; }
+const tdPicks = () => td ? [...td.move.filter(x => !td.off.has(x.t.a.k)).map(x => ({f: x.f.p, t: x.t.k})), ...td.check.filter(x => x.pick).map(x => ({f: x.f.p, t: x.pick}))] : [];
+const ckHtml = on => `<i class="ck${on ? ' on' : ''}">${on ? ic('check') : ''}</i>`;
+const tdBar = () => `<div class="tdb"><p>${esc(tdBusy)}</p><i><b></b></i></div>`;
+const where = p => dirOf(p) || p;
+function tdLoadInfo(){ run('tidyInfo').then(r => { if (r?.n !== tdInfo.n){ tdInfo = r || {n: 0}; if (here().v === 'tidy' || here().v === 'tidyDone') render(); } }).catch(() => {}); }
+
+VIEWS.tidy = () => {
+  const I = info(), old = !I.lastSync || Date.now() - I.lastSync > 86400000;
+  let h = backLink('설정') + headBig('폰 음악 정리') + `<p class="note">폰에 원래 있던 곡을 PC와 같은 폴더로 옮겨요. 파일을 지우거나 다시 받지 않아요.</p>`;
+  if (!lib) return h + noLib();
+  if (I.pa) h += `<div class="syn"><div><b>Poweramp 동기화</b><span>${I.lastSync ? esc(whenText(I.lastSync)) + '에 마쳤어요' : '아직 한 적이 없어요'}${old ? '<br>곡을 옮기면 Poweramp가 새 곡으로 볼 수 있어요. 별점과 들은 횟수를 지키려면 먼저 동기화해 주세요.' : ''}</span></div>${old ? `<button class="btn" data-act="syncNow"${syncBusy ? ' disabled' : ''}>${syncBusy ? '하는 중…' : '동기화'}</button>` : have}</div>`;
+  h += `<div class="st3"><div><i>1</i><p><b>폰의 곡을 PC와 맞춰 봐요</b><span>태그, 길이, 파일 이름을 비교해요. 이때는 아무것도 옮기지 않아요.</span></p></div><div><i>2</i><p><b>옮길 곡을 확인해요</b><span>어디에서 어디로 가는지 앨범마다 보여 줘요.</span></p></div><div><i>3</i><p><b>고른 곡만 옮겨요</b><span>끝난 뒤에도 한 번에 되돌릴 수 있어요.</span></p></div></div>`;
+  if (tdInfo.n && !tdBusy) h += `<div class="set"><button class="r" data-act="tidyUndo"><p><b>지난번에 옮긴 곡 되돌리기</b><span>${tdInfo.n}곡을 원래 자리로 옮겨요</span></p><em>되돌리기</em></button></div>`;
+  return h + (tdBusy ? tdBar() : `<button class="cta" data-act="tidyScan">폰의 곡 살펴보기</button>`);
+};
+const TDT = ['옮길 곡', '확인 필요', '겹치는 곡', 'PC에 없음'];
+VIEWS.tidyList = v => {
+  if (!td) return VIEWS.tidy();
+  const n = [td.move.length, td.check.length + td.fmt.length, td.dup.length, td.none.length], tab = v.t || 0;
+  let h = backLink('폰 음악 정리') + `<div class="tabs t4">${TDT.map((l, i) => `<button class="${i === tab ? 'on' : ''}" data-tdt="${i}">${l}<em>${n[i]}</em></button>`).join('')}</div>`;
+  const none = s => `<p class="empty">${s}</p>`;
+  if (tab === 0){
+    if (lib.tagsLeft) h += `<p class="note">PC가 아직 앨범 ${lib.tagsLeft}장의 태그를 읽고 있어요. 다 읽은 뒤에 다시 살펴보면 더 정확해요.</p>`;
+    if (td.noSize) h += `<p class="note">PC에 연결되지 않아 파일 크기는 비교하지 못했어요. 태그와 길이로만 맞췄어요.</p>`;
+    h += td.move.length ? tidyGroups(td.move, x => x.t.a.k).map(([k, l]) => { const a = l[0].t.a, from = [...new Set(l.map(x => where(x.f.p)))], to = where('Music/' + l[0].t.k), open = td.open === k;
+      return `<div class="mvr"><div class="mvh" data-tdo="${esc(k)}">${cvHtml(a)}<div><b class="one">${esc(a.t)}<span class="n">${l.length}곡</span></b><div class="pt"><u>지금</u><span>${esc(from[0])}${from.length > 1 ? ` 외 ${from.length - 1}곳` : ''}</span><u>옮길 곳</u><span class="to">${esc(to)}</span></div></div></div><button class="ckb" data-tdc="${esc(k)}" aria-label="고르기">${ckHtml(!td.off.has(k))}</button></div>${open ? `<div class="mvs">${l.map(x => `<div class="pt"><u>지금</u><span>${esc(from.length > 1 ? x.f.p : baseOf(x.f.p))}</span><u>옮긴 뒤</u><span class="to">${esc(baseOf(x.t.k))}</span></div>`).join('')}</div>` : ''}`; }).join('')
+      : none('옮길 곡이 없어요.' + (td.placed ? ` ${td.placed}곡은 이미 PC와 같은 자리에 있어요.` : ''));
+  }
+  if (tab === 1){
+    if (td.check.length) h += `<p class="note">비슷한 곡이 PC에 둘 이상 있거나 태그가 달라요. 맞는 곡을 고르면 그 자리로 옮겨요.</p>${td.check.length > 1 ? `<button class="lk tda" data-act="tidyFirst">${td.check.some(x => x.pick) ? '모두 옮기지 않기' : '모두 맨 위 곡으로 고르기'}</button>` : ''}` + td.check.slice(0, td.max).map((x, i) => `<div class="q1"><b>${esc(x.f.t || baseOf(x.f.p))}</b><span>${esc(x.f.p)}${x.f.d ? ' · ' + fmt(x.f.d / 1000) : ''}</span>${(x.all ? x.l : x.l.slice(0, 4)).map(t => `<button class="op" data-tdp="${i}" data-k="${esc(t.k)}">${cvHtml(t.a)}<p><b class="one">${esc(t.t)}</b><span class="one">${esc(where(t.k))}${t.dur ? ' · ' + fmt(t.dur) : ''}</span></p><i class="rd${x.pick === t.k ? ' on' : ''}"></i></button>`).join('')}${x.l.length > 4 && !x.all ? `<button class="op" data-tdm="${i}"><p><span>비슷한 곡 ${x.l.length - 4}개 더 보기</span></p></button>` : ''}<button class="op" data-tdp="${i}" data-k=""><p><b>옮기지 않기</b></p><i class="rd${x.pick ? '' : ' on'}"></i></button></div>`).join('') + (td.check.length > td.max ? `<button class="lk tda" data-act="tidyMore">더 보기</button>` : '');
+    if (td.fmt.length) h += `<div class="h2t">형식이 다름</div><p class="note">같은 곡인데 파일 형식이 달라서 옮기지 않아요. PC의 파일을 새로 받을 수 있고, 폰의 파일은 그대로 있어요.</p>` + tidyGroups(td.fmt, x => x.t.a.k).map(([k, l]) => `<div class="mvr"><div class="mvh">${cvHtml(l[0].t.a)}<div><b class="one">${esc(l[0].t.a.t)}<span class="n">${l.length}곡</span></b><div class="pt"><u>폰</u><span>${[...new Set(l.map(x => extOf(x.f.p).toUpperCase()))].join(', ')} · ${esc(where(l[0].f.p))}</span><u>PC</u><span class="to">${[...new Set(l.map(x => extOf(x.t.k).toUpperCase()))].join(', ')}</span></div></div></div>${l.every(x => local.has(x.t.k)) ? have : `<button class="btn" data-tdf="${esc(k)}">받기</button>`}</div>`).join('');
+    if (!n[1]) h += none('확인할 곡이 없어요.');
+  }
+  if (tab === 2){
+    h += td.dup.length ? `<p class="note">옮길 자리에 같은 곡이 이미 있어서 그대로 둬요. 필요 없는 파일은 골라서 지울 수 있어요.</p>` + td.dup.map((x, i) => { const can = x.sure && local.has(x.t.k); return `<div class="mvr"><div class="mvh">${cvHtml(x.t.a)}<div><b class="one">${esc(x.t.t)}</b><div class="pt"><u>겹침</u><span>${esc(x.f.p)}</span><u>제자리</u><span class="to">Music/${esc(x.t.k)}</span></div>${can ? '' : `<small>${x.sure ? '제자리로 옮긴 뒤에 지울 수 있어요' : '비슷하지만 같은 곡인지 확실하지 않아요'}</small>`}</div></div>${can ? `<button class="ckb" data-tdd="${i}" aria-label="고르기">${ckHtml(td.del.has(x))}</button>` : ''}</div>`; }).join('') : none('겹치는 곡이 없어요.');
+  }
+  if (tab === 3) h += td.none.length ? `<p class="note">PC에서 같은 곡을 찾지 못했어요. 원래 자리에 그대로 둬요.</p>` + tidyGroups(td.none, f => where(f.p)).map(([k, l]) => `<div class="q1"><b>${esc(k)}</b><span>${l.length}곡</span>${l.slice(0, td.open === k ? 999 : 5).map(f => `<div class="nf one">${esc(baseOf(f.p))}</div>`).join('')}${l.length > 5 && td.open !== k ? `<button class="lk" data-tdo="${esc(k)}">${l.length - 5}곡 더 보기</button>` : ''}</div>`).join('') : none('모든 곡이 PC에 있어요.');
+  if (tdBusy) return h + tdBar();
+  const c = tdPicks().length;
+  if (tab === 2) return h + (td.del.size ? `<button class="cta" data-act="tidyDelete">고른 ${td.del.size}곡 지우기</button>` : '');
+  return h + (tab < 2 && c ? `<button class="cta" data-act="tidyMove">고른 ${c}곡 옮기기</button>` : '');
+};
+VIEWS.tidyDone = () => {
+  if (!td?.done) return VIEWS.tidy();
+  const d = td.done, r = (act, b, s, end) => `<button class="r" data-act="${act}"><p><b>${b}</b><span>${s}</span></p>${end || `<i class="ch">${ic('right')}</i>`}</button>`;
+  let h = backLink('설정') + `<div class="dn"><i>${ic('check')}</i><b>${d.moved}곡을 옮겼어요</b><span>이제 앱에서 폰에 있는 곡으로 보여요</span></div><div class="set"><div class="card">`;
+  if (d.skipped.length) h += `<div class="r"><p><b>옮기지 못한 곡 ${d.skipped.length}곡</b><span>${esc(d.skipped.slice(0, 3).join(', '))}${d.skipped.length > 3 ? ' 외' : ''} · 원래 자리에 그대로 있어요</span></p></div>`;
+  if (td.dup.length) h += r('tidyDup', `겹치는 곡 ${td.dup.length}곡`, '새 위치에 이미 있어서 그대로 두었어요');
+  if (td.fmt.length) h += r('tidyChk', `형식이 다른 곡 ${td.fmt.length}곡`, 'PC의 파일을 새로 받을 수 있어요');
+  if (td.none.length) h += r('tidyNone', `PC에 없는 곡 ${td.none.length}곡`, '원래 자리에 그대로 있어요');
+  if (d.empty.length) h += r('tidyEmpty', `비어 있는 폴더 ${d.empty.length}개`, '곡을 옮기고 남은 빈 폴더예요');
+  if (tdInfo.n) h += r('tidyUndo', '되돌리기', `${tdInfo.n}곡을 모두 원래 자리로 옮겨요`, '<em>되돌리기</em>');
+  return h + '</div></div>' + (tdBusy ? tdBar() : '');
+};
+onEv('tidy', d => { const b = $('.tdb i b'); if (b) b.style.width = (d.total ? d.done / d.total * 100 : 0) + '%'; const p = $('.tdb p'); if (p) p.textContent = `${tdBusy} ${d.done}/${d.total}`; });
+async function tdWork(text, f){
+  if (tdBusy) return; tdBusy = text; render();
+  try{ await f(); }catch(e){ toast(e.message, 4500); }
+  tdBusy = ''; render();
+}
+async function tidyLook(){
+  const files = await run('tidyScan'); let sizes = null;
+  try{ sizes = new Map(await run('stat', [...tracks.keys()])); }catch{}
+  td = {...tidyMatch(files, sizes), noSize: !sizes, off: new Set(), del: new Set(), open: '', max: 60};
+}
+const tdAsk = (title, text, yes, f) => { openSheet(`<h3>${title}</h3><p class="txt">${text}</p><div class="acts2"><button class="btn" data-d="0">그만두기</button><button class="btn p" data-d="1">${yes}</button></div>`);
+  $('#sheet').onclick = e => { const b = e.target.closest('[data-d]'); if (!b) return; closeSheet(); if (b.dataset.d === '1') f(); }; };
+const TIDY = {
+  tidyView: () => { go({v: 'tidy'}); tdLoadInfo(); },
+  tidyScan: () => { if (!info().storage){ toast('설정에서 「모든 파일 접근」을 먼저 허용해 주세요', 3500); run('storagePerm').catch(() => {}); return; }
+    tdWork('폰의 곡을 살펴보는 중', async () => { await tidyLook(); if (here().v === 'tidy') go({v: 'tidyList', t: td.move.length || !td.check.length ? 0 : 1}); }); },
+  tidyFirst: () => { const all = td.check.some(x => x.pick); td.check.forEach(x => { x.pick = all ? '' : x.l[0].k; }); tdClash(); render(); },
+  tidyMore: () => { td.max += 60; render(); },
+  tidyMove: () => tdWork('곡을 옮기는 중', async () => {
+    const m = tdPicks(), r = await run('tidyMove', m), bad = new Set(r.skipped), gone = new Set(m.map(x => x.f).filter(f => !bad.has(f)));
+    td.move = td.move.filter(x => !gone.has(x.f.p)); td.check = td.check.filter(x => !gone.has(x.f.p)); td.done = r;
+    await loadLocal(); tdInfo = await run('tidyInfo'); if (here().v === 'tidyList'){ stacks[tab].splice(-1, 1, {v: 'tidyDone'}); scrollTo(0, 0); } }),
+  tidyUndo: () => tdAsk('원래 자리로 되돌릴까요?', `옮긴 ${tdInfo.n}곡을 모두 원래 있던 폴더와 이름으로 옮겨요.`, '되돌리기', () => tdWork('되돌리는 중', async () => {
+    const r = await run('tidyUndo'); td = null; tdInfo = {n: 0}; await loadLocal(); if (here().v === 'tidyDone') stacks[tab].pop(); toast(`${r.back}곡을 되돌렸어요` + (r.left ? ` · ${r.left}곡은 자리가 차 있거나 없어져서 그대로예요` : ''), 4000); })),
+  tidyEmpty: () => { const l = td.done.empty; tdAsk(`빈 폴더 ${l.length}개를 지울까요?`, `${l.slice(0, 8).map(esc).join('<br>')}${l.length > 8 ? `<br>외 ${l.length - 8}개` : ''}`, '지우기', () => tdWork('지우는 중', async () => { const n = await run('tidyEmpty', l); td.done.empty = []; toast(`빈 폴더 ${n}개를 지웠어요`); })); },
+  tidyDelete: () => { const l = [...td.del]; tdAsk(`${l.length}곡을 폰에서 지울까요?`, '지운 파일은 되돌릴 수 없어요. 제자리에 있는 곡은 그대로예요.', '지우기', () => tdWork('지우는 중', async () => { const n = await run('tidyDelete', l.map(x => ({f: x.f.p, t: x.t.k}))); td.dup = td.dup.filter(x => !td.del.has(x)); td.del.clear(); toast(`${n}곡을 지웠어요`); })); },
+  tidyDup: () => go({v: 'tidyList', t: 2}), tidyChk: () => go({v: 'tidyList', t: 1}), tidyNone: () => go({v: 'tidyList', t: 3}),
+};
+// two phone files cannot go to one place: the later choice wins
+function tdClash(keep){ const seen = new Set(keep?.pick ? [keep.pick] : []); for (const x of td.check) if (x !== keep && x.pick){ if (seen.has(x.pick)) x.pick = ''; else seen.add(x.pick); } }
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-tdt],[data-tdo],[data-tdc],[data-tdp],[data-tdf],[data-tdd],[data-tdm]'); if (!b || !td || tdBusy) return; const d = b.dataset;
+  if (d.tdt){ here().t = +d.tdt; td.open = ''; render(); scrollTo(0, 0); return; }
+  if (d.tdo) td.open = td.open === d.tdo ? '' : d.tdo;
+  else if (d.tdc) td.off.has(d.tdc) ? td.off.delete(d.tdc) : td.off.add(d.tdc);
+  else if (d.tdp){ const x = td.check[+d.tdp]; x.pick = d.k; tdClash(x); }
+  else if (d.tdm) td.check[+d.tdm].all = true;
+  else if (d.tdd){ const x = td.dup[+d.tdd]; td.del.has(x) ? td.del.delete(x) : td.del.add(x); }
+  else if (d.tdf){ const l = td.fmt.filter(x => x.t.a.k === d.tdf); download([...new Set(l.map(x => x.t.k))], l[0].t.a.t).then(() => { for (const x of l) if (local.has(x.t.k)){ td.fmt.splice(td.fmt.indexOf(x), 1); td.dup.push({f: x.f, t: x.t, sure: true}); } render(); }); return; }
+  render();
+});
+
 /* ---------- taps ---------- */
 let longT = 0, longFired = false, longStart = null;
 document.addEventListener('pointerdown', e => {
@@ -1172,6 +1321,7 @@ const ACTS = {
     catch(e){ setMsg = e.message; render(); } },
   syncNow: () => syncNow(),
   syncGo: () => { closeSheet(); syncFinish(syncPick); },
+  ...TIDY,
   phoneView: () => go({v: 'phone'}),
   storagePerm: () => run('storagePerm'),
   notifPerm: () => run('notifPerm').then(() => setTimeout(render, 1500)),

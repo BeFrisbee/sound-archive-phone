@@ -22,6 +22,7 @@ final class Sync {
 	JSONObject ask() throws Exception {
 		ContentResolver cr = ctx.getContentResolver();
 		songs = Pa.songs(cr);
+		if (TidyScan.mend(ctx, songs)) Pa.reload(ctx, "playlists");   // lists that lost songs only because the files were moved
 		JSONArray tracks = new JSONArray();
 		for (Pa.Song s : songs.values())
 			tracks.put(new JSONObject().put("id", s.id).put("path", s.path()).put("rating", s.rating).put("total", s.total).put("playedAt", s.playedAt));

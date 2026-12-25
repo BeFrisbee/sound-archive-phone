@@ -265,6 +265,38 @@ final class Web extends WebViewClient {
 			case "lyr": return App.net(act).post("/lyr", new JSONObject(arg)).toString();
 			case "local": return local().toString();
 			case "download": return download(new JSONObject(arg));
+			case "tidyInfo": { Tidy t = TidyScan.tidy(act); return new JSONObject().put("n", t.undoable()).put("at", t.journal.lastModified()).toString(); }
+			case "tidyScan": needFiles(); return TidyScan.scan(act, this::tidyAt).toString();
+			case "stat": {   // sizes of the PC's files, a part at a time: the list is long
+				JSONArray keys = new JSONArray(arg), out = new JSONArray(); Net n = App.net(act);
+				for (int k = 0; k < keys.length(); k += 400) {
+					JSONArray part = new JSONArray(); for (int i = k; i < Math.min(keys.length(), k + 400); i++) part.put(keys.get(i));
+					JSONArray r = n.post("/stat", new JSONObject().put("keys", part)).getJSONArray("files");
+					for (int i = 0; i < r.length(); i++) if (Music.AUDIO.matcher(r.getJSONObject(i).getString("p")).matches()) out.put(new JSONArray().put(r.getJSONObject(i).getString("p")).put(r.getJSONObject(i).getLong("size")));
+				}
+				return out.toString();
+			}
+			case "tidyMove": {
+				needFiles(); Tidy t = TidyScan.tidy(act); JSONArray a = new JSONArray(arg); TidyScan.Lists keep = TidyScan.lists(act); JSONObject r = t.move(a, this::tidyAt);
+				Set<String> not = new HashSet<>(); for (int k = 0; k < r.getJSONArray("skipped").length(); k++) not.add(r.getJSONArray("skipped").getString(k));
+				java.util.Map<String, String> went = new java.util.HashMap<>(); for (int k = 0; k < a.length(); k++) { JSONObject m = a.getJSONObject(k); if (!not.contains(m.getString("f"))) went.put(m.getString("f"), "Music/" + m.getString("t")); }
+				TidyScan.note(act, keep, went);
+				List<String> l = new ArrayList<>(); for (int k = 0; k < a.length(); k++) { l.add(new File(t.store, a.getJSONObject(k).getString("f")).getPath()); l.add(new File(t.music, a.getJSONObject(k).getString("t")).getPath()); }
+				TidyScan.tell(act, l); return r.toString();
+			}
+			case "tidyUndo": {
+				needFiles(); Tidy t = TidyScan.tidy(act); List<String> l = new ArrayList<>(); for (JSONObject o : t.notes()) { l.add(new File(t.store, o.optString("f")).getPath()); l.add(new File(t.store, o.optString("t")).getPath()); }
+				TidyScan.Lists keep = TidyScan.lists(act); java.util.Map<String, String> went = new java.util.HashMap<>(); List<JSONObject> notes = t.notes();
+				JSONObject r = t.undo(this::tidyAt);
+				for (JSONObject o : notes) if (o.optInt("s") == 1 && new File(t.store, o.optString("f")).isFile() && !new File(t.store, o.optString("t")).isFile()) went.put(o.optString("t"), o.optString("f"));
+				TidyScan.note(act, keep, went); TidyScan.tell(act, l); return r.toString();
+			}
+			case "tidyEmpty": needFiles(); return String.valueOf(TidyScan.tidy(act).removeEmpty(new JSONArray(arg)));
+			case "tidyDelete": {
+				needFiles(); Tidy t = TidyScan.tidy(act); JSONArray a = new JSONArray(arg); int n = t.deleteCopies(a);
+				List<String> l = new ArrayList<>(); for (int k = 0; k < a.length(); k++) l.add(new File(t.store, a.getJSONObject(k).getString("f")).getPath());
+				TidyScan.tell(act, l); return String.valueOf(n);
+			}
 			case "stopDownload": stopDownload = true; return "true";
 			case "delete": return String.valueOf(delete(new JSONArray(arg)));
 			case "sync": {
@@ -303,6 +335,9 @@ final class Web extends WebViewClient {
 		}
 		throw new Exception("모르는 요청이에요: " + what);
 	}
+
+	void needFiles() throws Exception { if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) throw new Exception("먼저 설정에서 「모든 파일 접근」을 허용해 주세요"); }
+	void tidyAt(int done, int total) { if (done % 10 == 0 || done == total) act.event("tidy", "{\"done\":" + done + ",\"total\":" + total + "}"); }
 
 	/** Every song in the phone's Music folder, as library keys. */
 	JSONArray local() {
