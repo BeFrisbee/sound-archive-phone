@@ -63,7 +63,8 @@ const pref = (k, d) => { try{ if (!prefs.has(k)) prefs.set(k, SA ? SA.get(k) : l
 const setPref = (k, v) => { try{ const s = JSON.stringify(v); prefs.set(k, s); SA ? SA.set(k, s) : localStorage.setItem('sa.' + k, s); }catch{} };
 const dayKey = (t = new Date()) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
 const fmt = s => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
-const norm = s => String(s || '').toLowerCase().normalize('NFKC').replace(/[\s\-_.·,'"!?()\[\]【】「」『』~〜]/g, '');
+const normed = new Map(), norm = s => { let x = normed.get(s); if (x == null){ x = plain(s); if (normed.size > 60000) normed.clear(); normed.set(s, x); } return x; };
+const plain = s => String(s || '').toLowerCase().normalize('NFKC').replace(/[\s\-_.·,'"!?()\[\]【】「」『』~〜]/g, '');
 let toastT = 0;
 function toast(msg, ms = 2600){ const t = $('#toast'); t.textContent = msg; t.classList.remove('bye'); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.classList.add('bye'); toastT = setTimeout(() => { t.hidden = true; t.classList.remove('bye'); }, 170); }, ms); }
 
@@ -145,12 +146,13 @@ function applyOp(o){ dataN++;
 function applyPending(){ exSet = new Set(lib.ex || []); for (const o of pendingOps) applyOp(o); }
 async function loadPending(){ try{ pendingOps = SA ? (await run('pending')) : []; }catch{ pendingOps = []; } }
 let localRaw = [];
-async function loadLocal(){ try{ localRaw = SA ? (await run('local')) : []; }catch{ localRaw = []; } setLocal(); }
+async function loadLocal(){ let l = []; try{ l = SA ? (await run('local')) : []; }catch{} if (local.size && l.length === localRaw.length && l.every((k, n) => k === localRaw[n])) return; localRaw = l; setLocal(); }
 // the phone sees no difference between big and small letters in names, so a song counts as here even when only those differ
 function setLocal(){ dataN++; if (!lib){ local = new Set(localRaw); return; } let low; local = new Set(localRaw.map(k => tracks.has(k) ? k : (low ||= new Map([...tracks.keys()].map(x => [x.toLowerCase(), x]))).get(k.toLowerCase()) || k)); }
 
 let fingers = 0;
 ['touchstart', 'touchend', 'touchcancel'].forEach(t => document.addEventListener(t, e => { fingers = e.touches.length; }, {capture: true, passive: true}));
+let tagsT = 0, tagsMs = 6000, tagsWas = -1;
 async function loadLibrary(quiet){
   if (libLoading) return; libLoading = true;
   const t0 = Date.now();
@@ -163,7 +165,9 @@ async function loadLibrary(quiet){
       await loadPending(); buildLib(j);
       // changed here while the PC was answering: its answer may not have them yet
       justNow = justNow.filter(o => o.at >= t0); for (const o of justNow) if (o.t !== 'listNew' || !lib.lists.some(l => l.name === o.name)) applyOp(o);
-      if (libFrom === 'pc' && j.tagsLeft > 0) setTimeout(() => loadLibrary(true), 6000);   // the PC is still reading tags: ask again soon
+      if (libFrom === 'pc') lib.loadedAt = Date.now();
+      // the PC is still reading tags: ask again soon, more and more rarely when nothing comes of it (some files have none that can be read)
+      clearTimeout(tagsT); if (libFrom === 'pc' && j.tagsLeft > 0){ tagsMs = j.tagsLeft === tagsWas ? Math.min(tagsMs * 2, 600000) : 6000; tagsWas = j.tagsLeft; tagsT = setTimeout(() => { if (!document.hidden) loadLibrary(true); }, tagsMs); }
     }
   }catch(e){ libFrom = 'none'; libWhy = e.message; }
   libLoading = false;
@@ -302,7 +306,9 @@ function render(){
   const v = here(), el = $('#view'); v.page = null;
   const fn = VIEWS[v.v] || VIEWS.home, q = document.activeElement?.id === 'q' ? document.activeElement.selectionStart : null;
   el.className = 'v-' + v.v;
+  const typed = ['#f-host', '#f-code'].map(s => [s, $(s)?.value]);   // coming back from looking up the code must not empty the form
   el.innerHTML = fn(v);
+  for (const [s, x] of typed) if (x != null && $(s)) $(s).value = x;
   if (q != null && $('#q')){ $('#q').focus(); $('#q').setSelectionRange(q, q); }   // redrawn while typing: the keyboard stays
   if (v.v === 'home') pagerHome();
   document.querySelectorAll('#view [data-dnd]').forEach(b => b.classList.toggle('mv', moving === 'page')); $('#mvbar').hidden = moving !== 'page';
@@ -876,7 +882,7 @@ window.SA_state = s => {
   const qn = $('#qa-n'), qt = qaText(); if (qn && qn.textContent !== qt) qn.textContent = qt;
   if (prevK !== nowKey() && here().v === 'home' && !npOpen && lib && Date.now() - pgTouch > 1200 && !dnd){ const y = scrollY; render(); scrollTo(0, y); }
   else if (prevK !== nowKey()){ document.querySelectorAll('#view [data-play]').forEach(e => e.classList.toggle('now', e.dataset.play === nowKey())); }
-  if (s.counted && s.counted !== countedSeen){ countedSeen = s.counted; if (lib){ applyOp({t: 'play', k: s.counted, day: dayKey()}); } }
+  if (s.counted !== countedSeen){ countedSeen = s.counted; if (s.counted && lib){ applyOp({t: 'play', k: s.counted, day: dayKey()}); } }
   if (prevQv !== s.qv && !$('#sheet').hidden && $('#sheet .q') && !dnd) queueSheet($('#sheet').scrollTop);
 };
 let countedSeen = null;
@@ -894,15 +900,18 @@ function paintMini(){
   $('#mini-t').textContent = it.t; $('#mini-s').textContent = s.err || (s.buffering ? '불러오는 중…' : [it.ar, it.al].filter(Boolean).join(' · ')); $('#mini-s').classList.toggle('bad', !!s.err);
   setIcon($('#mini-pp'), s.playing || s.buffering ? 'pause' : 'play');
 }
+// every frame only while the player or the lyrics are open; otherwise just the thin line of the mini player, a few times a second
+let uiT = 0, uiR = 0;
 function tickUi(){
+  clearTimeout(uiT); cancelAnimationFrame(uiR);
   if (lastState?.item){
-    const p = posNow(), d = (lastState.dur || 0) / 1000;
-    $('#mini .ln').style.width = d ? Math.min(100, p / d * 100) + '%' : '0';
+    const p = posNow(), d = (lastState.dur || 0) / 1000, ln = $('#mini .ln'), at = d ? Math.min(1, p / d).toFixed(3) : '0';
+    if (ln.dataset.at !== at){ ln.dataset.at = at; ln.style.transform = `scaleX(${at})`; }
     if (npOpen) paintWave(p, d);
-    if (lyOpen && !seekDrag){ const fl = $('#lyv .fl'); if (fl) fl.style.width = fl.nextElementSibling.style.left = (d ? Math.min(1, p / d) * 100 : 0) + '%'; }
+    if (lyOpen && !seekDrag){ const fl = $('#lyv .fl'), w = (d ? Math.min(1, p / d) * 100 : 0).toFixed(2) + '%'; if (fl && fl.dataset.w !== w){ fl.dataset.w = w; fl.style.width = fl.nextElementSibling.style.left = w; } }
     if (lyOpen) lySync();
   }
-  requestAnimationFrame(tickUi);
+  if (npOpen || lyOpen) uiR = requestAnimationFrame(tickUi); else uiT = setTimeout(() => { uiR = requestAnimationFrame(tickUi); }, 250);
 }
 requestAnimationFrame(tickUi);
 $('#mini-pp').onclick = e => { e.stopPropagation(); if (!lastState?.item) return; if (!lastState.playing && !local.has(nowKey())) okToStream([{k: nowKey()}]).then(ok => ok && cmd('toggle')); else cmd('toggle'); };
@@ -910,7 +919,7 @@ $('#mini-nx').innerHTML = icf('next'); $('#mini-nx').onclick = e => { e.stopProp
 $('#mini').onclick = () => openNp();
 
 /* the player: a big cover over its own blurred colours, and the song's sound wave running under the play button */
-function openNp(){ if (!lastState?.item) return; closeLy(true); npOpen = true; $('#app').classList.add('np-open'); $('#np').style.transition = $('#np').style.transform = ''; paintNp(); $('#np').classList.add('open'); $('#np').setAttribute('aria-hidden', 'false'); paintTabs(); }
+function openNp(){ if (!lastState?.item) return; closeLy(true); npOpen = true; $('#app').classList.add('np-open'); $('#np').style.transition = $('#np').style.transform = ''; paintNp(); tickUi(); $('#np').classList.add('open'); $('#np').setAttribute('aria-hidden', 'false'); paintTabs(); }
 function closeNp(){ npOpen = false; $('#app').classList.remove('np-open'); $('#np').classList.remove('open'); $('#np').setAttribute('aria-hidden', 'true'); paintTabs(); }
 const extOf = k => ((/\.([^.]+)$/.exec(k || '') || [])[1] || '').toLowerCase();
 const playAlbumOf = it => albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv};
@@ -965,7 +974,7 @@ function paintOut(){
 const BAR = 1.5, BARPX = 5.33;
 let npWave = null, wvKey = '', scrub = null, wvAsk = '';
 async function getWave(k){
-  if (npWave?.k === k || wvAsk === k) return; wvAsk = k; npWave = null;
+  if (npWave?.k === k || wvAsk === k) return; wvAsk = k; npWave = null; setTimeout(() => { if (wvAsk === k && npWave?.k !== k) wvAsk = ''; }, 60000);
   try{ const r = await fetch('/pc/wave?k=' + encodeURIComponent(k)); if (!r.ok) return; const j = await r.json(); if (nowKey() !== k || !j.p?.length) return;
     const m = Math.round(BAR / j.step), b = []; for (let i = 0; i < j.p.length; i += m) b.push(Math.max(...j.p.slice(i, i + m)) / 99);
     // most songs are loud all the way through: the quiet tenth is taken as low, so the loud and soft parts show
@@ -1059,7 +1068,7 @@ function openLy(from = npOpen){
       <div class="seek"><div class="tr2"><div class="fl"></div><i class="kn"><u></u></i></div></div>
       <div class="nv">${Object.entries(TAB_IC).map(([t, [i, l]]) => `<button data-act="tab:${t}">${ic(i)}<span>${l}</span></button>`).join('')}</div></div>`;
   el.hidden = false; if (over && !matchMedia('(prefers-reduced-motion:reduce)').matches) el.animate([{transform: 'translateY(26%)', opacity: 0}, {transform: 'none', opacity: 1}], {duration: 230, easing: 'cubic-bezier(.2,.75,.25,1)'});
-  paintLyDock(); getLyrics(it.k); getWave(it.k).then(paintLyDock);
+  paintLyDock(); tickUi(); getLyrics(it.k); getWave(it.k).then(paintLyDock);
 }
 function paintLyDock(){
   const s = lastState, it = s?.item, pp = $('#lyv .pp'); if (!pp || !it) return; setIcon(pp, s.playing || s.buffering ? 'pause' : 'play');
@@ -1135,7 +1144,7 @@ let seekDrag = null;
 $('#lyv').addEventListener('pointerdown', e => {
   const s = e.target.closest('.seek'); if (!s || !lastState?.dur) return;
   const tr = s.querySelector('.tr2'); s.setPointerCapture(e.pointerId); s.classList.add('drag'); seekDrag = {f: 0};
-  const at = ev => { const r = tr.getBoundingClientRect(), f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); seekDrag.f = f; s.querySelector('.fl').style.width = s.querySelector('.kn').style.left = f * 100 + '%'; s.querySelector('.kn u').textContent = fmt(f * lastState.dur / 1000); };
+  const at = ev => { const r = tr.getBoundingClientRect(), f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); seekDrag.f = f; s.querySelector('.fl').dataset.w = ''; s.querySelector('.fl').style.width = s.querySelector('.kn').style.left = f * 100 + '%'; s.querySelector('.kn u').textContent = fmt(f * lastState.dur / 1000); };
   at(e);
   const up = ev => { s.removeEventListener('pointermove', at); s.removeEventListener('pointerup', up); s.removeEventListener('pointercancel', up); s.classList.remove('drag');
     if (ev.type === 'pointerup'){ const ms = Math.round(seekDrag.f * lastState.dur); cmd('seek', String(ms)); lastState.at = ms; stateAt = performance.now(); } seekDrag = null; };
@@ -1683,7 +1692,11 @@ async function beat(){
   else if (!ok && libFrom === 'pc'){ libFrom = 'cache'; libWhy = 'PC에 연결할 수 없어요.'; const y = scrollY; render(); scrollTo(0, y); }
 }
 setInterval(beat, 25000);
-window.SA_resume = () => { render(); beat(); if (lib && Date.now() - (lib.loadedAt || 0) > 10 * 60 * 1000) loadLibrary(true); loadLocal().then(() => render()); };
+window.SA_resume = async () => {
+  render(); beat(); if (lib && libFrom === 'pc' && Date.now() - (lib.loadedAt || 0) > 10 * 60 * 1000) loadLibrary(true);
+  const was = localRaw.join('\n'); await loadLocal(); if (localRaw.join('\n') === was) return;   // nothing new on the phone: the screen stays as it is
+  while (!calm() || pz || sb) await new Promise(r => setTimeout(r, 300)); render();
+};
 (async () => {
   try{ const s = SA ? JSON.parse(SA.state()) : null; if (s) SA_state(s); }catch{}
   paintAmbient();
@@ -1691,7 +1704,6 @@ window.SA_resume = () => { render(); beat(); if (lib && Date.now() - (lib.loaded
   render();
   await loadLocal();
   await loadLibrary();
-  if (lib) lib.loadedAt = Date.now();
 })();
 
 

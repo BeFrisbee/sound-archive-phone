@@ -55,7 +55,7 @@ final class App {
 	/** Writes to a temporary file first, so a crash never leaves half a file. */
 	static void writeFile(File f, byte[] data) throws Exception {
 		File dir = f.getParentFile(); if (dir != null && !dir.exists()) dir.mkdirs();
-		File tmp = new File(f.getPath() + ".tmp");
+		File tmp = new File(f.getPath() + "." + Thread.currentThread().getId() + ".tmp");   // two may write the same file at once
 		try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(data); }
 		if (!tmp.renameTo(f)) { f.delete(); if (!tmp.renameTo(f)) throw new Exception("파일을 저장하지 못했어요"); }
 	}

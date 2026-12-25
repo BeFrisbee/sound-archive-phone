@@ -99,11 +99,15 @@ final class Music {
 			if (p.stop()) break;
 			if (wifiOnly && !onWifi(ctx)) throw new Exception("와이파이가 끊겨서 멈췄어요. 와이파이에 연결되면 다시 눌러 주세요.");
 			Item it = items.get(k);
-			File part = new File(it.dst.getPath() + ".sa-part");
+			// named by the version on the PC, so what is left of an older one is never carried on with
+			File part = new File(it.dst.getPath() + "." + Long.toHexString(it.mtime) + ".sa-part");
 			File dir = it.dst.getParentFile(); if (dir != null && !dir.exists() && !dir.mkdirs()) throw new Exception("폴더를 만들지 못했어요: " + dir);
 			long from = part.exists() ? part.length() : 0;
 			if (from > it.size) { part.delete(); from = 0; }
-			HttpURLConnection c = net.file(it.rel, from);
+			String[] beside = dir == null ? null : dir.list();
+			if (beside != null) for (String s : beside) if (s.startsWith(it.dst.getName() + ".") && s.endsWith(".sa-part") && !s.equals(part.getName())) new File(dir, s).delete();
+			if (from == it.size && part.exists()) done += from;   // all of it is here already, only not in its place yet
+			else { HttpURLConnection c = net.file(it.rel, from);
 			int code = c.getResponseCode();
 			if (code == 200 && from > 0) { from = 0; }                 // the PC sent the whole file
 			else if (code != 200 && code != 206) throw new Exception("「" + it.dst.getName() + "」을 받지 못했어요 (" + code + ")");
@@ -115,7 +119,7 @@ final class Music {
 					p.at(done, total, k + 1, items.size(), it.dst.getName());
 					if (p.stop()) break;
 				}
-			}
+			} finally { c.disconnect(); } }
 			if (part.length() != it.size) { if (p.stop()) break; throw new Exception("「" + it.dst.getName() + "」이 끝까지 오지 않았어요"); }
 			if (it.dst.exists() && !it.dst.delete()) throw new Exception("「" + it.dst.getName() + "」을 바꾸지 못했어요");
 			if (!part.renameTo(it.dst)) throw new Exception("「" + it.dst.getName() + "」을 저장하지 못했어요");

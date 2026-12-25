@@ -49,6 +49,9 @@ final class Web extends WebViewClient {
 	// ---------- answers to the page's requests ----------
 	@Override public void onPageFinished(WebView v, String url) { act.onLoaded(); }
 
+	/** Android may end the page's own process when memory runs short. Without this the whole app would go with it, the music too. */
+	@Override public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail d) { act.pageGone(v); return true; }
+
 	@Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
 		Uri u = r.getUrl();
 		if (HOST.equals(u.getHost())) return false;
@@ -395,15 +398,17 @@ final class Web extends WebViewClient {
 		}
 		stopDownload = false;
 		Music m = new Music(act, n); m.loadManifest();
-		String name = a.optString("name");
-		int got = m.fetch(get, wifiOnly, new Music.Progress() {
+		String name = a.optString("name"); int got;
+		if (!get.isEmpty()) Fetching.begin(act, name);
+		try { got = m.fetch(get, wifiOnly, new Music.Progress() {
 			long last;
 			@Override public void at(long done, long total, int file, int filesN, String fname) {
+				Fetching.at(done, total, file, filesN);
 				long now = System.currentTimeMillis(); if (now - last < 300 && done < total) return; last = now;
 				try { act.event("download", new JSONObject().put("name", name).put("done", done).put("total", total).put("file", file).put("files", filesN).toString()); } catch (Exception ignored) {}
 			}
 			@Override public boolean stop() { return stopDownload; }
-		});
+		}); } finally { Fetching.end(); }
 		if (Pa.installed(act)) Pa.rescan(act);
 		return new JSONObject().put("got", got).put("wanted", get.size()).put("stopped", stopDownload).toString();
 	}
@@ -423,7 +428,7 @@ final class Web extends WebViewClient {
 			while (cur != null && !cur.equals(Music.root())) {
 				String[] left = cur.list(); if (left == null) break;
 				boolean keep = false;   // anything but covers and lyrics stays, and so does its folder
-				for (String s : left) if (!COVER.matcher(s).matches() && !s.toLowerCase(Locale.ROOT).endsWith(".lrc")) { keep = true; break; }
+				for (String s : left) if (!COVER.matcher(s).matches() && !s.toLowerCase(Locale.ROOT).endsWith(".lrc") && !s.endsWith(".sa-part")) { keep = true; break; }
 				if (keep) break;
 				for (String s : left) new File(cur, s).delete();
 				File up = cur.getParentFile(); cur.delete(); cur = up;

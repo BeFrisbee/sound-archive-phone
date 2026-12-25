@@ -84,7 +84,7 @@ final class Updater {
 			int flags = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
 			PendingIntent done = PendingIntent.getBroadcast(a, id, new Intent(a, InstallResult.class), flags | PendingIntent.FLAG_UPDATE_CURRENT);
 			s.commit(done.getIntentSender());
-		}
+		} catch (Exception e) { try { pi.abandonSession(id); } catch (Exception ignored) {} throw e; }
 	}
 
 	static HttpURLConnection open(String url) throws Exception {

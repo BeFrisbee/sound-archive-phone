@@ -77,12 +77,14 @@ final class Pa {
 	static JSONArray lists(ContentResolver cr) throws Exception {
 		JSONArray out = new JSONArray();
 		try (Cursor c = cr.query(PLAYLISTS, new String[]{"playlists._id", "playlists.playlist"}, null, null, null)) {
-			while (c != null && c.moveToNext()) {
+			if (c == null) throw new Exception("Poweramp가 재생목록을 주지 않았어요");
+			while (c.moveToNext()) {
 				long id = c.getLong(0);
 				JSONArray items = new JSONArray();
 				Uri u = PLAYLISTS.buildUpon().appendEncodedPath(id + "/files").build();
 				try (Cursor e = cr.query(u, new String[]{"folder_file_id"}, null, null, "playlist_entries.sort")) {
-					while (e != null && e.moveToNext()) items.put(e.getLong(0));
+					if (e == null) throw new Exception("Poweramp가 재생목록을 주지 않았어요");   // must not look like an emptied list
+					while (e.moveToNext()) items.put(e.getLong(0));
 				}
 				out.put(new JSONObject().put("id", id).put("name", c.getString(1)).put("items", items));
 			}
