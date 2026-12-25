@@ -32,6 +32,13 @@ public class MainActivity extends Activity {
 		else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
 		if (Build.VERSION.SDK_INT >= 29) { getWindow().setNavigationBarContrastEnforced(false); getWindow().setStatusBarContrastEnforced(false); }
 
+		// ask for the screen's fastest refresh (120 Hz where there is one); the phone still decides, for example when saving power
+		if (Build.VERSION.SDK_INT >= 30 && getDisplay() != null) {
+			android.view.Display.Mode now = getDisplay().getMode(), best = now;
+			for (android.view.Display.Mode x : getDisplay().getSupportedModes()) if (x.getPhysicalWidth() == now.getPhysicalWidth() && x.getPhysicalHeight() == now.getPhysicalHeight() && x.getRefreshRate() > best.getRefreshRate()) best = x;
+			android.view.WindowManager.LayoutParams p = getWindow().getAttributes(); p.preferredDisplayModeId = best.getModeId(); getWindow().setAttributes(p);
+		}
+
 		web = new WebView(this);
 		web.setBackgroundColor(Color.parseColor("#12151D"));
 		WebSettings s = web.getSettings();

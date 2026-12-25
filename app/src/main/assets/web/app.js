@@ -45,6 +45,8 @@ const P = {
   album: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
   nx: '<path fill="currentColor" fill-rule="evenodd" d="M12 2.8a9.2 9.2 0 1 0 0 18.4 9.2 9.2 0 0 0 0-18.4zM6.9 10.6h10.2v2.8H6.9z"/>',
   cloud: '<path d="M7 18.5a4.3 4.3 0 0 1-.5-8.6 5.8 5.8 0 0 1 11.2 1.3 3.7 3.7 0 0 1-.4 7.3z"/>',
+  sPc: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20.5h6M12 16.5v4"/>', sPlay: '<path d="M4 12h3l2.5-6 4 12 2.500-6h4"/>', sData: '<path d="M12 4v11M7.500 10.500 12 15l4.500-4.500M5 19.500h14"/>',
+  sPhone: '<path d="M3.500 6.500h6l2 2.500h9v9.500h-17z"/>', sSync: '<path d="M19.500 8.500A8 8 0 0 0 5 7.500M4.500 4v4h4M4.500 15.500A8 8 0 0 0 19 16.500M19.500 20v-4h-4"/>', sLook: '<circle cx="12" cy="12" r="8.500"/><path d="M12 3.500v17M12 7h7M12 12h8.500M12 17h7"/>', sApp: '<circle cx="12" cy="12" r="8.500"/><path d="M12 11v5M12 8v.1"/>',
   star: '<path d="M11.5 2.9a.55.55 0 0 1 1 0l2.3 4.6a2 2 0 0 0 1.5 1.1l5.1.8a.55.55 0 0 1 .3.95l-3.7 3.6a2 2 0 0 0-.6 1.8l.9 5.1a.55.55 0 0 1-.8.6l-4.6-2.4a2 2 0 0 0-1.8 0l-4.6 2.4a.55.55 0 0 1-.8-.6l.9-5.1a2 2 0 0 0-.6-1.8L1.8 10.4a.55.55 0 0 1 .3-.95l5.1-.8a2 2 0 0 0 1.5-1.1z"/>',
   check: '<path d="m5 12 5 5L20 7"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
@@ -54,13 +56,16 @@ const FILL = new Set(['play', 'pause', 'next', 'prev']);
 const icf = n => ic(n, FILL.has(n) ? 'f' : '');
 
 /* ---------- small helpers ---------- */
-const pref = (k, d) => { try{ const v = SA ? SA.get(k) : localStorage.getItem('sa.' + k); return v == null ? d : JSON.parse(v); }catch{ return d; } };
-const setPref = (k, v) => { try{ const s = JSON.stringify(v); SA ? SA.set(k, s) : localStorage.setItem('sa.' + k, s); }catch{} };
+// asking the phone takes a while each time, so what it said is kept (only this page writes these)
+const prefs = new Map();
+let dataN = 0;   // goes up whenever the library, the ratings or the songs on the phone change
+const pref = (k, d) => { try{ if (!prefs.has(k)) prefs.set(k, SA ? SA.get(k) : localStorage.getItem('sa.' + k)); const v = prefs.get(k); return v == null ? d : JSON.parse(v); }catch{ return d; } };
+const setPref = (k, v) => { try{ const s = JSON.stringify(v); prefs.set(k, s); SA ? SA.set(k, s) : localStorage.setItem('sa.' + k, s); }catch{} };
 const dayKey = (t = new Date()) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
 const fmt = s => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
 const norm = s => String(s || '').toLowerCase().normalize('NFKC').replace(/[\s\-_.·,'"!?()\[\]【】「」『』~〜]/g, '');
 let toastT = 0;
-function toast(msg, ms = 2600){ const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, ms); }
+function toast(msg, ms = 2600){ const t = $('#toast'); t.textContent = msg; t.classList.remove('bye'); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.classList.add('bye'); toastT = setTimeout(() => { t.hidden = true; t.classList.remove('bye'); }, 170); }, ms); }
 
 // slow work on the phone: SA.run(id, what, arg) answers through SA_done
 const calls = new Map(); let callN = 0;
@@ -77,7 +82,8 @@ window.SA_insets = (top, bottom, kb) => { kbIn = [top, bottom, kb]; const r = do
 // how much of the page the keyboard covers (nothing when the page itself was made shorter for it)
 function kbSpace(){ fullH = Math.max(fullH, innerHeight); const [, bottom, kb] = kbIn; document.documentElement.style.setProperty('--kb', (kb > 0 ? Math.max(0, kb - bottom - (fullH - innerHeight)) : 0) + 'px'); }
 addEventListener('resize', kbSpace);
-function info(){ try{ return SA ? JSON.parse(SA.info()) : {configured: true, host: 'test', pc: 'TEST-PC', version: 0, pa: false, storage: true, notif: true, metered: false, wifiOnly: true, warnData: true, ahead: true, gapless: true, xfade: 0, xfadeAlbum: false, autoSync: false, pending: 0}; }catch{ return {}; } }
+let infoNow = null;   // good for one drawing of the screen, which may ask many times
+function info(){ try{ if (SA){ if (!infoNow){ infoNow = JSON.parse(SA.info()); queueMicrotask(() => { infoNow = null; }); } return {...infoNow}; } return {configured: true, host: 'test', pc: 'TEST-PC', version: 0, pa: false, storage: true, notif: true, metered: false, wifiOnly: true, warnData: true, ahead: true, gapless: true, xfade: 0, xfadeAlbum: false, autoSync: false, pending: 0}; }catch{ return {}; } }
 
 /* ---------- the library ---------- */
 let lib = null, libFrom = '', libWhy = '', tracks = new Map(), albumsByKey = new Map(), tree = null, local = new Set(), libLoading = false;
@@ -85,7 +91,7 @@ const coverUrl = a => a ? `/cover?k=${encodeURIComponent(a.k)}&v=${encodeURIComp
 const cvHtml = (a, cls = '') => `<span class="cv ${cls}">${a ? `<img src="${coverUrl(a)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ''}</span>`;
 const fileTitle = k => k.slice(k.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '').replace(/^\s*(\d{1,2}[-.]\s*)?\d{1,3}\s*[.\-_)]?\s+/, '');
 
-function buildLib(j){
+function buildLib(j){ dataN++;
   lib = j; tracks = new Map(); albumsByKey = new Map();
   for (const a of lib.albums){
     a.path = a.k ? a.k.split('/') : [];
@@ -124,7 +130,7 @@ function ratedKeys(al){
   const out = Object.keys(bag).filter(k => bag[k] > 0 && (al ? albumsByKey.has(k) && !albumsByKey.get(k).l : tracks.has(k) && !isEx(k)));
   return out.sort((x, y) => bag[y] - bag[x] || (pos.get(x) ?? 1e9) - (pos.get(y) ?? 1e9) || x.localeCompare(y, 'ja', {numeric: true, sensitivity: 'base'}));
 }
-function applyOp(o){
+function applyOp(o){ dataN++;
   const L = id => lib.lists.find(x => x.id === id || x.tmp && id === 'tmp:' + x.tmp);
   if (o.t === 'order'){ const keys = ratedKeys(o.a); putNextTo(keys, o.k, o.ref, o.after); if (o.a) lib.aord = keys; else lib.ord = keys; return; }
   if (o.t === 'listMove'){ const l = L(o.id); if (l) putNextTo(l.items, o.k, o.ref, o.after); return; }
@@ -141,7 +147,7 @@ async function loadPending(){ try{ pendingOps = SA ? (await run('pending')) : []
 let localRaw = [];
 async function loadLocal(){ try{ localRaw = SA ? (await run('local')) : []; }catch{ localRaw = []; } setLocal(); }
 // the phone sees no difference between big and small letters in names, so a song counts as here even when only those differ
-function setLocal(){ if (!lib){ local = new Set(localRaw); return; } let low; local = new Set(localRaw.map(k => tracks.has(k) ? k : (low ||= new Map([...tracks.keys()].map(x => [x.toLowerCase(), x]))).get(k.toLowerCase()) || k)); }
+function setLocal(){ dataN++; if (!lib){ local = new Set(localRaw); return; } let low; local = new Set(localRaw.map(k => tracks.has(k) ? k : (low ||= new Map([...tracks.keys()].map(x => [x.toLowerCase(), x]))).get(k.toLowerCase()) || k)); }
 
 let fingers = 0;
 ['touchstart', 'touchend', 'touchcancel'].forEach(t => document.addEventListener(t, e => { fingers = e.touches.length; }, {capture: true, passive: true}));
@@ -226,12 +232,44 @@ const rowStars = k => `<span class="rs" data-st="${esc(k)}">${rating(k) && !isEx
 const stacks = {home: [{v: 'home'}], lib: [{v: 'lib'}], find: [{v: 'search'}], lists: [{v: 'lists'}], set: [{v: 'set'}]};
 let tab = 'home';
 const here = () => stacks[tab][stacks[tab].length - 1];
-function go(view){ here().y = scrollY; stacks[tab].push(view); render(); scrollTo(0, 0); }
+/* The screen being left is lifted out as it is (a layer of its own) and goes while the next one, already drawn, comes in:
+   deeper screens slide in from the right, going back shrinks the page away, the five tabs cross over. Only position, size and
+   transparency change, which the phone draws without working out the page again. */
+let ghost = null;
+const calmly = matchMedia('(prefers-reduced-motion:reduce)'), EASE = 'cubic-bezier(.2,.7,.2,1)';
+function lift(){
+  ghost?.remove(); const g = $('#view'), y = scrollY, n = document.createElement('main'), fixed = [...g.children].filter(c => getComputedStyle(c).position === 'fixed');
+  n.id = 'view'; g.removeAttribute('id'); g.before(n); g.classList.add('ghost'); g.scrollTop = y; for (const c of fixed) c.style.translate = `0 ${y}px`;
+  g.lifted = {y, fixed}; ghost = g;
+  if (['lib', 'folder'].includes(here().v)) here().page = {g, of: pageOf()};   // a long list is kept, to be there at once on the way back
+  return g;
+}
+const pageOf = () => [dataN, libFrom, levelOf(here().mode || (here().v === 'lib' ? pref('libMode', 'folders') : 'folders')), here().mode, innerWidth].join('|');
+// the screen come back to: the kept list if nothing has changed since, else drawn anew
+function arrive(){
+  const v = here(), k = v.page; v.page = null;
+  if (!k || k.of !== pageOf()) render();
+  else { const g = k.g; g.leaving?.cancel(); if (ghost === g) ghost = null; for (const c of g.lifted.fixed) c.style.translate = ''; g.classList.remove('ghost'); g.style.transform = g.style.opacity = ''; $('#view').replaceWith(g); g.id = 'view';
+    g.querySelectorAll('[data-play]').forEach(e => e.classList.toggle('now', e.dataset.play === nowKey())); $('#mvbar').hidden = true; paintTabs(); }
+  scrollTo(0, v.y || 0);
+}
+function putBack(g){ $('#view').remove(); g.classList.remove('ghost'); g.id = 'view'; g.style.transform = g.style.opacity = ''; for (const c of g.lifted.fixed) c.style.translate = ''; scrollTo(0, g.lifted.y); ghost = null; }
+const flow = el => [...el.children].filter(c => getComputedStyle(c).position !== 'fixed');
+// away for good, or kept aside for the way back: either way without the effect, which would otherwise still hold when it returns
+function gone(g, from, to, ms){ const a = g.leaving = g.animate([from, {...to, opacity: 0}], {duration: ms, easing: 'ease-out', fill: 'forwards'}); a.finished.then(() => { g.remove(); a.cancel(); if (ghost === g) ghost = null; }).catch(() => {}); }
+function move(kind, change){
+  if (calmly.matches || npOpen || lyOpen || document.hidden) return change();
+  const g = lift(); change(); const n = $('#view');
+  if (kind === 'in'){ gone(g, {}, {transform: 'scale(.965)'}, 130); for (const c of flow(n)) c.animate([{transform: 'translate3d(34px,0,0)', opacity: 0}, {transform: 'none', opacity: 1}], {duration: 260, delay: 30, easing: EASE, fill: 'backwards'}); }
+  else if (kind === 'back'){ gone(g, {}, {transform: 'translate3d(16%,0,0) scale(.88)'}, 200); n.animate([{opacity: 0}, {opacity: 1}], {duration: 220, delay: 50, easing: 'ease-out', fill: 'backwards'}); }
+  else { gone(g, {}, {}, 100); n.animate([{opacity: 0}, {opacity: 1}], {duration: 170, delay: 20, easing: 'ease-out', fill: 'backwards'}); }
+}
+function go(view){ here().y = scrollY; move('in', () => { stacks[tab].push(view); render(); scrollTo(0, 0); }); }
 function goTab(t){
   if (npOpen) closeNp();
   closeLy();
-  if (t === tab){ if (stacks[t].length > 1){ stacks[t].length = 1; render(); } scrollTo({top: 0, behavior: 'smooth'}); if (t === 'find') $('#q')?.focus(); return; }
-  here().y = scrollY; tab = t; render(); scrollTo(0, here().y || 0);
+  if (t === tab){ if (stacks[t].length > 1) move('back', () => { stacks[t].length = 1; render(); scrollTo(0, 0); }); else scrollTo({top: 0, behavior: 'smooth'}); if (t === 'find') $('#q')?.focus(); return; }
+  here().y = scrollY; move('tab', () => { tab = t; arrive(); });
   if (t === 'find' && here().v === 'search' && !here().q) $('#q')?.focus();
 }
 function back(){
@@ -239,7 +277,7 @@ function back(){
   if (!$('#sheet').hidden){ closeSheet(); return true; }
   if (npOpen){ closeNp(); return true; }
   if (lyOpen){ lyBack(); return true; }
-  if (stacks[tab].length > 1){ stacks[tab].pop(); render(); scrollTo(0, here().y || 0); return true; }
+  if (stacks[tab].length > 1){ move('back', () => { stacks[tab].pop(); arrive(); }); return true; }
   if (tab !== 'home'){ goTab('home'); return true; }
   return false;
 }
@@ -261,7 +299,7 @@ const grip = `<span class="grip" aria-label="잡고 끌어서 옮기기">${ic('g
 function render(){
   paintTabs();
   if (moving === 'page' && mvKey !== viewKey()) moving = '';   // another screen or another ranking: done
-  const v = here(), el = $('#view');
+  const v = here(), el = $('#view'); v.page = null;
   const fn = VIEWS[v.v] || VIEWS.home, q = document.activeElement?.id === 'q' ? document.activeElement.selectionStart : null;
   el.className = 'v-' + v.v;
   el.innerHTML = fn(v);
@@ -320,6 +358,7 @@ VIEWS.home = () => {
   if (off) h += `<p class="note">${local.size ? `폰에 있는 ${local.size}곡을 들을 수 있어요.` : '폰에 받아 둔 곡이 없어요. PC에 연결되면 앨범을 폰에 받을 수 있어요.'}</p>`;
   if (today){ const v = rating(today.k), done = v > 0 || isEx(today.k);
     h += `<div class="today${done ? ' done' : ''}${away(today)}" role="button" data-play="${esc(today.k)}" data-ctx="album" data-long="track">${cvHtml(today.a)}<div class="tx"><small>오늘의 곡${done ? ' · 평가 완료' : ''}</small><b class="one">${esc(today.t)}</b><span class="s one">${esc([today.ar, today.a.t].filter(Boolean).join(' · '))}</span>${isEx(today.k) ? '' : starHtml(v, 's-day', 't:' + today.k)}</div><span class="pc" id="today-pp">${icf(todayOn() ? 'pause' : 'play')}</span></div>`; }
+  h += `<div class="qa"><button data-act="queue">${ic('queue')}<p><b>재생 큐</b><span id="qa-n">${qaText()}</span></p></button><button data-act="tab:lists">${ic('list')}<p><b>재생목록</b><span>${lib.lists.length ? lib.lists.length + '개' : '아직 없음'}</span></p></button></div>`;
   const rec = recentAlbums(20);
   if (rec.length) h += `<div class="sec"><b>최근 들은 앨범</b></div><div class="car">${rec.map(([a, d]) => albCard(a, a.ar || agoText(d))).join('')}</div>`;
   // a tap picks the ranking; a swipe goes through its periods
@@ -327,12 +366,19 @@ VIEWS.home = () => {
   h += rankTabs(homeRank) + `<div class="pad">${perRow(kind)}</div><div class="pgs" id="pgs">${(byPer(kind) ? PERS.map(p => p[0]) : [rankPer]).map(per => `<div class="pg">${rankRows(kind, rankItems(kind, per, false).slice(0, 10), false, false, per)}</div>`).join('')}</div>`;
   return h;
 };
+const qaText = () => lastState?.n ? lastState.n + '곡' : '비어 있음';
 const todayOn = () => !!today && nowKey() === today.k && !!(lastState.playing || lastState.buffering);
 /* ---------- ranking: the same four as on the PC ---------- */
 const RANKS = [['songs', '많이 들은 곡'], ['albums', '많이 들은 앨범'], ['rated', '곡 별점'], ['arated', '앨범 별점']];
 const PERS = [['day', '오늘'], ['week', '이번 주'], ['month', '이번 달'], ['all', '전체 기간']];
 let homeRank = 0, rankPer = pref('rankPer', 'week');
+let rankKept = new Map(), rankOf = '';   // worked out once until something changes
 function rankItems(kind, per, onlyHere){
+  const at = `${dataN}|${dayKey()}`; if (rankOf !== at || rankKept.lib !== lib){ rankKept = new Map(); rankKept.lib = lib; rankOf = at; }
+  const id = kind + per; if (!rankKept.has(id)) rankKept.set(id, rankAll(kind, per)); const all = rankKept.get(id);
+  return (onlyHere ? all.filter(x => x.t ? local.has(x.t.k) : x.a.tracks.some(t => local.has(t.k))) : all).slice(0, 100);
+}
+function rankAll(kind, per){
   let out;
   if (kind === 'rated') out = ratedKeys(false).map(k => ({t: tracks.get(k), v: lib.rt[k]}));
   else if (kind === 'arated') out = ratedKeys(true).map(k => ({a: albumsByKey.get(k), v: lib.ra[k]}));
@@ -342,8 +388,7 @@ function rankItems(kind, per, onlyHere){
     else { const by = new Map(); for (const [k, n] of c){ const a = tracks.get(k).a, x = by.get(a) || {a, n: 0}; x.n += n; by.set(a, x); } out = [...by.values()]; }
     out.sort((x, y) => y.n - x.n);
   }
-  if (onlyHere) out = out.filter(x => x.t ? local.has(x.t.k) : x.a.tracks.some(t => local.has(t.k)));
-  return out.slice(0, 100);
+  return out;
 }
 const rankTabs = n => `<div class="tabs rkt">${RANKS.map(([, l], x) => `<button data-rank="${x}" class="${x === n ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 const byPer = kind => kind === 'songs' || kind === 'albums';
@@ -576,47 +621,44 @@ document.addEventListener('touchend', e => {
   if (nk < 0 || nk >= MODES.length) return;
   switchMode(MODES[nk][0], dx < 0 ? 1 : -1);
 }, {passive: true});
-// swipe an inner screen (album, folder, playlist, settings pages…) either way: one step back, as in Poweramp. The page follows the finger
+// swipe an inner screen (album, folder, playlist, settings pages…) either way: one step back, as in Poweramp.
+// The page shrinks and fades the way the finger goes; the one before is already waiting behind it
 let sb = null;
-const sbMove = (x, ms = 0) => { for (const c of sb.els){ c.style.transition = ms ? `transform ${ms}ms cubic-bezier(.2,.7,.3,1),opacity ${ms}ms` : 'none'; c.style.transform = x ? `translate3d(${x}px,0,0)` : ''; c.style.opacity = x ? String(1 - Math.min(.75, Math.abs(x) / innerWidth)) : ''; } };
-const sbClear = els => { for (const c of els) c.style.transition = c.style.transform = c.style.opacity = ''; $('#view').classList.remove('sw'); };
+const sbPaint = s => { const w = innerWidth, p = Math.min(1, Math.abs(s.dx) / (w * .75)); s.g.style.transform = `translate3d(${s.dx * .62}px,0,0) scale(${1 - .13 * p})`; s.g.style.opacity = String(1 - .72 * p); };
+function sbStay(s, ms){ s.done = true; const g = s.g, end = () => { if (ghost === g){ stacks[s.tab].push(s.view); putBack(g); paintTabs(); } if (sb === s) sb = null; };
+  if (!ms) return end(); const a = g.animate([{transform: g.style.transform, opacity: g.style.opacity}, {transform: 'none', opacity: 1}], {duration: ms, easing: EASE, fill: 'forwards'}); a.finished.then(() => { a.cancel(); end(); }).catch(end); }
 document.addEventListener('touchstart', e => {
   if (sb?.done) return;
-  if (e.touches.length !== 1){ if (sb?.on){ sbClear(sb.els); } sb = null; return; }
+  if (e.touches.length !== 1){ if (sb?.on) sbStay(sb, 0); sb = null; return; }
   sb = null;
   if (stacks[tab].length < 2 || here().v === 'rank' || npOpen || lyOpen || moving || dnd || !$('#sheet').hidden) return;   // the ranking uses the swipe for its periods
   if (!e.target.closest('#view') || e.target.closest('.stars.live,.car,.pgs,.grip,.tabs,input')) return;
-  const p = e.touches[0]; sb = {x: p.clientX, y: p.clientY, dx: 0, on: false, els: [], lx: p.clientX, lt: e.timeStamp, vx: 0};
+  const p = e.touches[0]; sb = {x: p.clientX, y: p.clientY, dx: 0, on: false, lx: p.clientX, lt: e.timeStamp, vx: 0};
 }, {passive: true});
 document.addEventListener('touchmove', e => {
   const s = sb; if (!s || s.done) return;
-  if (pinch || dnd || e.touches.length !== 1){ if (s.on) sbClear(s.els); sb = null; return; }
+  if (pinch || dnd || e.touches.length !== 1){ if (s.on) sbStay(s, 0); sb = null; return; }
   const p = e.touches[0], dx = p.clientX - s.x, dy = p.clientY - s.y;
   if (!s.on){
     if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * .8){ sb = null; return; }
     if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
-    s.on = true; s.x += Math.sign(dx) * 14; clearTimeout(longT); $('#view').classList.add('sw');
-    s.els = [...$('#view').children].filter(c => getComputedStyle(c).position !== 'fixed');
+    s.on = true; s.x += Math.sign(dx) * 14; clearTimeout(longT);
+    s.tab = tab; s.g = lift(); s.view = stacks[tab].pop(); arrive(); $('#view').style.opacity = '0';
   }
   if (e.cancelable) e.preventDefault();
   const dt = e.timeStamp - s.lt; if (dt > 0){ s.vx = s.vx * .4 + (p.clientX - s.lx) / dt * .6; s.lx = p.clientX; s.lt = e.timeStamp; }
-  s.dx = p.clientX - s.x; sbMove(s.dx);
+  s.dx = p.clientX - s.x; sbPaint(s);
 }, {passive: false});
 document.addEventListener('touchend', e => {
   const s = sb; if (!s || s.done) return; if (!s.on){ sb = null; return; }
   longFired = true;   // the finger's way was a swipe, not a tap
-  const v = e.timeStamp - s.lt > 90 ? 0 : s.vx, dir = Math.sign(s.dx), going = Math.abs(s.dx) > innerWidth * .28 && v * dir > -.2 || Math.abs(s.dx) > 24 && v * dir > .45;
-  s.done = true;
-  if (!going){ sbMove(0, 180); setTimeout(() => { sbClear(s.els); sb = null; }, 190); return; }
-  sbMove(dir * innerWidth, 130);
-  setTimeout(() => {
-    sbClear(s.els); sb = null; back();
-    const v2 = $('#view'); v2.classList.add('sw'); const els = [...v2.children].filter(c => getComputedStyle(c).position !== 'fixed');
-    const an = els.map(c => c.animate([{transform: `translateX(${-dir * 18}%)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: 200, easing: 'cubic-bezier(.2,.75,.25,1)'}));
-    Promise.allSettled(an.map(x => x.finished)).then(() => { if (!sb?.on) v2.classList.remove('sw'); });
-  }, 120);
+  const v = e.timeStamp - s.lt > 90 ? 0 : s.vx, dir = Math.sign(s.dx) || 1, going = Math.abs(s.dx) > innerWidth * .26 && v * dir > -.2 || Math.abs(s.dx) > 24 && v * dir > .45;
+  if (!going) return sbStay(s, 220);
+  sb = null; const n = $('#view'); n.style.opacity = '';
+  gone(s.g, {transform: s.g.style.transform, opacity: s.g.style.opacity}, {transform: `translate3d(${dir * 46}%,0,0) scale(.8)`}, 190);
+  if (!calmly.matches) n.animate([{opacity: 0}, {opacity: 1}], {duration: 230, delay: 30, easing: 'ease-out', fill: 'backwards'});
 }, {passive: true});
-document.addEventListener('touchcancel', () => { if (sb && !sb.done){ if (sb.on) sbClear(sb.els); sb = null; } }, {passive: true});
+document.addEventListener('touchcancel', () => { if (sb && !sb.done){ if (sb.on) sbStay(sb, 160); else sb = null; } }, {passive: true});
 function switchMode(mode, dir){
   setPref('libMode', mode); here().mode = mode; render(); scrollTo(0, 0);
   const lay = document.querySelector('#view .lay, #view .empty');
@@ -700,7 +742,7 @@ VIEWS.list = v => {
 
 /* ---------- songs on the phone ---------- */
 VIEWS.phone = () => {
-  let h = backLink('설정') + headBig('폰에 받은 음악');
+  let h = backLink(prevName()) + headBig('폰에 받은 음악');
   if (!lib) return h + noLib();
   const list = lib.albums.filter(a => a.tracks.some(t => local.has(t.k)));
   const n = list.reduce((s, a) => s + a.tracks.filter(t => local.has(t.k)).length, 0);
@@ -715,43 +757,45 @@ const tgRow = (k, t, sub, on, off) => `<button class="r" data-flag="${k}"${off ?
 const xfText = n => n ? n + '초' : '끔';
 document.addEventListener('input', e => { if (e.target.id !== 'xf') return; const n = +e.target.value; e.target.style.setProperty('--v', n / 12 * 100 + '%'); $('#xf-v').textContent = xfText(n); });
 document.addEventListener('change', e => { if (e.target.id !== 'xf') return; const n = +e.target.value; SA?.setXfade(n); const b = $('[data-flag="xfadeAlbum"]'); if (b) b.disabled = !n; });
-VIEWS.set = () => {
-  const I = info();
-  let h = headBig('설정') + '<div class="set">';
-  if (I.syncWaiting || syncPlan?.conflicts?.length) h += `<div class="alert"><b>고를 것이 있어요</b><span>폰과 PC에서 다르게 바꾼 별점이 있어요. 어느 쪽을 남길지 골라야 자동 동기화가 이어져요.</span><button class="btn p" data-act="syncNow">지금 고르기</button></div>`;
-  h += `<div class="h">PC 연결</div><div class="card">`;
-  if (setForm || !I.configured) h += `<div class="form"><label>PC 주소 (PC의 「폰 연결」에 나오는 100.으로 시작하는 주소)</label><input id="f-host" inputmode="decimal" placeholder="100.x.x.x" value="${esc(I.host || '')}">
+const SETP = [
+  [['pc', 'PC 연결', 'sPc', I => I.configured ? `${I.pc || 'PC'} · ${libFrom === 'pc' ? '연결됨' : '연결 안 됨'}` : '아직 연결하지 않았어요']],
+  [['play', '재생', 'sPlay', I => `갭리스 ${I.gapless ? '켬' : '끔'} · 크로스페이드 ${xfText(I.xfade)}`], ['data', '데이터와 받기', 'sData', I => I.wifiOnly ? '와이파이에서만 받기' : '모바일 데이터로도 받기'], ['phone', '폰의 음악', 'sPhone', () => `${local.size}곡 · ${rootOf()} 폴더`]],
+  [['pa', 'Poweramp 동기화', 'sSync', I => !I.pa ? '폰에 Poweramp가 없어요' : syncBusy ? '동기화하는 중…' : I.lastSync ? whenText(I.lastSync) + '에 마쳤어요' : '아직 한 적이 없어요']],
+  [['look', '화면', 'sLook', () => `배경과 글꼴 · ${FONTS.find(f => f[0] === fontNow())[1]}`], ['app', '앱 정보', 'sApp', I => upd ? `새 버전 ${upd.number}이 있어요` : `버전 ${I.version}`]],
+];
+const setName = p => SETP.flat().find(x => x[0] === p)[1];
+// what the back button leads to
+const prevName = () => { const p = stacks[tab][stacks[tab].length - 2]; return p?.v === 'setp' ? setName(p.p) : p?.v === 'tidy' ? '폰 음악 정리' : '설정'; };
+const syncAlert = I => I.syncWaiting || syncPlan?.conflicts?.length ? `<div class="alert"><b>고를 것이 있어요</b><span>폰과 PC에서 다르게 바꾼 별점이 있어요. 어느 쪽을 남길지 골라야 자동 동기화가 이어져요.</span><button class="btn p" data-act="syncNow">지금 고르기</button></div>` : '';
+const goRow = (act, b, sub, end = '') => `<button class="r" data-act="${act}"><p><b>${b}</b>${sub ? `<span>${sub}</span>` : ''}</p>${end}<i class="ch">${ic('right')}</i></button>`;
+const pcForm = I => `<div class="card"><div class="form"><label>PC 주소 (PC의 「폰 연결」에 나오는 100.으로 시작하는 주소)</label><input id="f-host" inputmode="decimal" placeholder="100.x.x.x" value="${esc(I.host || '')}">
       <label>연결 코드 (6자리)</label><input id="f-code" inputmode="numeric" maxlength="7" placeholder="123 456" value="${esc(I.code || '')}">
-      ${setMsg ? `<div class="msg">${esc(setMsg)}</div>` : ''}<div style="display:flex;gap:8px"><button class="btn p" data-act="savePc" style="flex:1;justify-content:center">연결</button>${I.configured ? '<button class="btn" data-act="cancelPc">취소</button>' : ''}</div></div>`;
-  else h += `<div class="r"><span class="dot ${libFrom === 'pc' ? 'ok' : 'bad'}"></span><p><b>${esc(I.pc || 'PC')}</b><span>${esc(I.host)}${libFrom === 'pc' ? ' · 연결됨' : ' · 연결 안 됨'}${I.pending ? ` · 보낼 변경 ${I.pending}개` : ''}</span></p><button class="lk" data-act="editPc">바꾸기</button></div>
-      <button class="r" data-act="reload"><p><b>보관함 새로 받기</b><span>${lib ? `앨범 ${lib.albums.length}장 · ${tracks.size}곡` : '아직 없음'}</span></p><i class="ch">${ic('right')}</i></button>`;
-  h += `</div><div class="h">곡이 넘어갈 때</div><div class="card">
-      ${tgRow('ahead', '다음 곡 미리 받기', 'PC에서 듣는 곡은 다음에 나올 두 곡을 미리 받아 둬요. 데이터로 들을 때는 한 곡만 받아요', I.ahead)}
-      ${tgRow('gapless', '갭리스 재생', '곡이 끝나는 순간 다음 곡을 바로 이어 틀어요', I.gapless)}
-      <div class="r xf"><p><b>크로스페이드</b><em id="xf-v">${xfText(I.xfade)}</em><span>앞 곡이 작아지면서 다음 곡이 커지며 겹쳐 넘어가요</span><input type="range" id="xf" min="0" max="12" step="1" value="${I.xfade || 0}" style="--v:${(I.xfade || 0) / 12 * 100}%" aria-label="크로스페이드"></p></div>
-      ${tgRow('xfadeAlbum', '같은 앨범 안에서도 크로스페이드', '끄면 한 앨범의 이어지는 곡끼리는 겹치지 않아요', I.xfadeAlbum, !I.xfade)}
-    </div><div class="h">데이터와 받기</div><div class="card">
-      <button class="r" data-flag="warnData"><p><b>데이터로 들을 때 먼저 묻기</b><span>FLAC은 한 곡에 30~40MB예요</span></p><span class="tg${I.warnData ? ' on' : ''}"></span></button>
-      <button class="r" data-flag="wifiOnly"><p><b>와이파이에서만 받기</b></p><span class="tg${I.wifiOnly ? ' on' : ''}"></span></button>
-      <button class="r" data-act="phoneView"><p><b>폰에 받은 음악</b><span>${local.size}곡</span></p><i class="ch">${ic('right')}</i></button>
-      <button class="r" data-act="rootView"><p><b>음악 폴더</b><span>${esc(rootOf())}</span></p><i class="ch">${ic('right')}</i></button>
-      <button class="r" data-act="tidyView"><p><b>폰 음악 정리</b><span>원래 폰에 있던 곡을 PC와 같은 폴더로 옮겨요</span></p><i class="ch">${ic('right')}</i></button>`;
-  h += `</div><div class="h">Poweramp 동기화</div><div class="card">`;
-  if (!I.pa) h += `<div class="r"><p><b>Poweramp가 없어요</b><span>Poweramp를 설치하면 별점·들은 횟수·재생목록을 맞춰요.</span></p></div>`;
-  else h += `<button class="r" data-flag="autoSync"><p><b>자동으로 동기화하기</b><span>앱을 열 때 · 와이파이에서 3시간마다</span></p><span class="tg${I.autoSync ? ' on' : ''}"></span></button>
-      <div class="r"><p><b>마지막 동기화</b><span>${I.lastSync ? esc(whenText(I.lastSync) + ' · ' + (I.lastSyncText || '')) : '아직 없음'}</span></p></div>
-      <div class="r"><button class="btn p w" data-act="syncNow"${syncBusy ? ' disabled' : ''}>${syncBusy ? '동기화하는 중…' : '지금 동기화'}</button></div>`;
-  h += '</div>';
+      ${setMsg ? `<div class="msg">${esc(setMsg)}</div>` : ''}<div style="display:flex;gap:8px"><button class="btn p" data-act="savePc" style="flex:1;justify-content:center">연결</button>${I.configured ? '<button class="btn" data-act="cancelPc">취소</button>' : ''}</div></div></div>`;
+VIEWS.set = () => {
+  const I = info(); let h = headBig('설정') + '<div class="set">' + syncAlert(I);
   if (!I.storage || !I.notif){
-    h += `<div class="h">권한</div><div class="card">`;
-    if (!I.storage) h += `<button class="r" data-act="storagePerm"><p><b>모든 파일 접근 허용</b><span>폰에 곡을 받아 두고 재생하려면 필요해요</span></p><em>허용</em></button>`;
-    if (!I.notif) h += `<button class="r" data-act="notifPerm"><p><b>알림 허용</b><span>화면이 꺼져도 재생을 조절하는 알림에 필요해요</span></p><em>허용</em></button>`;
+    h += `<div class="h">허용이 필요해요</div><div class="card">`;
+    if (!I.storage) h += `<button class="r" data-act="storagePerm"><p><b>모든 파일 접근</b><span>폰에 곡을 받아 두고 재생하려면 필요해요</span></p><em>허용</em></button>`;
+    if (!I.notif) h += `<button class="r" data-act="notifPerm"><p><b>알림</b><span>화면이 꺼져도 재생을 조절하는 알림에 필요해요</span></p><em>허용</em></button>`;
     h += `</div>`;
   }
-  h += `<div class="h">화면</div><div class="card"><button class="r" data-act="ambToggle"><p><b>앰비언트 배경</b><span>앨범 커버 색이 배경에 은은하게 번져요</span></p><span class="tg${pref('ambient', true) ? ' on' : ''}"></span></button><button class="r" data-act="fontPick"><p><b>글꼴</b><span style="font-family:${FONTS.find(f => f[0] === fontNow())[2]}">${FONTS.find(f => f[0] === fontNow())[1]} · 가나다 ABC あいう</span></p><i class="ch">${ic('right')}</i></button><button class="r" data-act="titleFont"><p><b>곡 제목 글꼴</b><span>${tfontNow()[1]} · 재생 화면과 가사 화면</span></p><i class="ch">${ic('right')}</i></button></div>`;
-  h += `<div class="h">앱</div><div class="card"><button class="r" data-act="update"><p><b>${upd ? `새 버전 ${upd.number} 설치` : '업데이트 확인'}</b><span>${updBusy || `지금 버전 ${I.version}`}</span></p><i class="ch">${ic('right')}</i></button></div>`;
-  return h + '</div>';
+  if (!I.configured) h += `<div class="h">PC 연결</div>` + pcForm(I);
+  return h + SETP.map(g => g.filter(x => x[0] !== 'pc' || I.configured)).filter(g => g.length).map(g => `<div class="card gp">${g.map(([p, n, i, sub]) => `<button class="r" data-setp="${p}"><span class="sic">${ic(i)}</span><p><b>${n}</b><span class="one">${esc(sub(I))}</span></p>${p === 'app' && upd || p === 'pa' && I.syncWaiting ? '<u class="new"></u>' : ''}<i class="ch">${ic('right')}</i></button>`).join('')}</div>`).join('') + '</div>';
 };
+const SETV = {
+  pc: I => (setForm || !I.configured ? pcForm(I) : `<div class="card"><div class="r"><span class="dot ${libFrom === 'pc' ? 'ok' : 'bad'}"></span><p><b>${esc(I.pc || 'PC')}</b><span>${esc(I.host)}${libFrom === 'pc' ? ' · 연결됨' : ' · 연결 안 됨'}${I.pending ? ` · 보낼 변경 ${I.pending}개` : ''}</span></p><button class="lk" data-act="editPc">바꾸기</button></div></div>`)
+    + `<div class="h">보관함</div><div class="card">${goRow('reload', '보관함 새로 받기', lib ? `앨범 ${lib.albums.length}장 · ${tracks.size}곡` : '아직 없음')}</div>`,
+  play: I => `<div class="h">곡이 넘어갈 때</div><div class="card">${tgRow('ahead', '다음 곡 미리 받기', '신호가 약해도 이어서 들어요. 와이파이에서는 두 곡, 데이터로는 한 곡을 받아요', I.ahead)}${tgRow('gapless', '갭리스 재생', '다음 곡이 틈 없이 이어져요', I.gapless)}</div>
+    <div class="h">크로스페이드</div><div class="card"><div class="r xf"><p><b>겹치는 시간</b><em id="xf-v">${xfText(I.xfade)}</em><input type="range" id="xf" min="0" max="12" step="1" value="${I.xfade || 0}" style="--v:${(I.xfade || 0) / 12 * 100}%" aria-label="크로스페이드"></p></div>${tgRow('xfadeAlbum', '같은 앨범 안에서도', '끄면 이어지는 곡끼리는 겹치지 않아요', I.xfadeAlbum, !I.xfade)}</div>`,
+  data: I => `<div class="card">${tgRow('warnData', '데이터로 들을 때 먼저 묻기', 'FLAC은 한 곡에 30~40MB예요', I.warnData)}${tgRow('wifiOnly', '와이파이에서만 받기', '폰에 곡을 받을 때 적용돼요', I.wifiOnly)}</div>`,
+  phone: () => `<div class="card">${goRow('phoneView', '폰에 받은 음악', '', `<em class="v">${local.size}곡</em>`)}${goRow('rootView', '음악 폴더', esc(rootOf()))}${goRow('tidyView', '폰 음악 정리', '원래 폰에 있던 곡을 PC와 같은 폴더로 옮겨요')}</div>`,
+  pa: I => syncAlert(I) + (!I.pa ? `<div class="card"><div class="r"><p><b>Poweramp가 없어요</b><span>Poweramp를 설치하면 별점, 들은 횟수, 재생목록을 맞춰요</span></p></div></div>`
+    : `<div class="card"><div class="r"><p><b>마지막 동기화</b><span>${I.lastSync ? esc(whenText(I.lastSync) + ' · ' + (I.lastSyncText || '')) : '아직 한 적이 없어요'}</span></p></div>${tgRow('autoSync', '자동으로 동기화하기', '앱을 열 때와 와이파이에서 3시간마다', I.autoSync)}</div><button class="btn p w sy" data-act="syncNow"${syncBusy ? ' disabled' : ''}>${syncBusy ? '동기화하는 중…' : '지금 동기화'}</button>`),
+  look: () => `<div class="card"><button class="r" data-act="ambToggle"><p><b>앰비언트 배경</b><span>앨범 커버 색이 배경에 은은하게 번져요</span></p><span class="tg${pref('ambient', true) ? ' on' : ''}"></span></button></div>
+    <div class="h">글꼴</div><div class="card">${goRow('fontPick', '앱 글꼴', `<i style="font-family:${FONTS.find(f => f[0] === fontNow())[2]}">${FONTS.find(f => f[0] === fontNow())[1]} · 가나다 ABC あいう</i>`)}${goRow('titleFont', '곡 제목 글꼴', `${tfontNow()[1]} · 재생 화면과 가사 화면`)}</div>`,
+  app: I => `<div class="card">${goRow('update', upd ? `새 버전 ${upd.number} 설치` : '업데이트 확인', updBusy || `지금 버전 ${I.version}`)}</div>`,
+};
+VIEWS.setp = v => backLink('설정') + headBig(setName(v.p)) + `<div class="set">${SETV[v.p](info())}</div>`;
 function whenText(t){ const d = new Date(t), now = new Date(); const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return dayKey(d) === dayKey(now) ? '오늘 ' + hm : `${d.getMonth() + 1}월 ${d.getDate()}일 ${hm}`; }
 
 /* ---------- Poweramp sync ---------- */
@@ -829,6 +873,7 @@ window.SA_state = s => {
   if (lyOpen){ if (prevK !== nowKey()) openLy(lyFrom); else paintLyDock(); }
   paintAmbient();
   setIcon($('#today-pp'), todayOn() ? 'pause' : 'play');
+  const qn = $('#qa-n'), qt = qaText(); if (qn && qn.textContent !== qt) qn.textContent = qt;
   if (prevK !== nowKey() && here().v === 'home' && !npOpen && lib && Date.now() - pgTouch > 1200 && !dnd){ const y = scrollY; render(); scrollTo(0, y); }
   else if (prevK !== nowKey()){ document.querySelectorAll('#view [data-play]').forEach(e => e.classList.toggle('now', e.dataset.play === nowKey())); }
   if (s.counted && s.counted !== countedSeen){ countedSeen = s.counted; if (lib){ applyOp({t: 'play', k: s.counted, day: dayKey()}); } }
@@ -875,7 +920,8 @@ const cvBig = a => `<span class="cv">${`<img src="${coverUrl(a)}" alt="" onerror
 function paintBack(el, a){
   const url = pref('ambient', true) ? coverUrl(a) : ''; if (el.dataset.u === url) return; el.dataset.u = url;
   const old = [...el.children]; if (!url){ old.forEach(x => x.remove()); return; }
-  const im = new Image(); im.alt = ''; im.onload = () => { if (el.dataset.u !== url) return; el.append(im); requestAnimationFrame(() => requestAnimationFrame(() => im.classList.add('in'))); setTimeout(() => old.forEach(x => x.remove()), 700); };
+  const im = new Image(); im.alt = ''; im.onload = () => { if (el.dataset.u !== url) return;
+    const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = c.height = 72; x.filter = 'blur(7px) saturate(1.15)'; x.drawImage(im, -14, -14, 100, 100); el.append(c); requestAnimationFrame(() => requestAnimationFrame(() => c.classList.add('in'))); setTimeout(() => old.forEach(x => x.remove()), 700); };
   im.onerror = () => { if (el.dataset.u === url) old.forEach(x => x.remove()); }; im.src = url;
 }
 let npDrawn = '';
@@ -1098,10 +1144,17 @@ $('#lyv').addEventListener('pointerdown', e => {
 
 /* ---------- sheets (menus at the bottom) ---------- */
 let sheetT = 0;
-function openSheet(html, kind){ $('#app').classList.remove('card-open'); $('#sheet').className = kind || ''; $('#sheet').innerHTML = (kind ? '' : '<div class="grab"></div>') + html; $('#sheet').hidden = $('#sheet-bg').hidden = false; $('#sheet').onclick = null;
+function openSheet(html, kind){ document.querySelectorAll('.sheet-o,.bg-o').forEach(x => x.remove()); $('#app').classList.remove('card-open'); $('#sheet').className = kind || ''; $('#sheet').innerHTML = (kind ? '' : '<div class="grab"></div>') + html; $('#sheet').hidden = $('#sheet-bg').hidden = false; $('#sheet').onclick = null;
   // the tap that opened it must not count as a tap on it
   clearTimeout(sheetT); for (const x of ['#sheet', '#sheet-bg']) $(x).style.pointerEvents = 'none'; sheetT = setTimeout(() => { for (const x of ['#sheet', '#sheet-bg']) $(x).style.pointerEvents = ''; }, 120); }
-function closeSheet(){ $('#app').classList.remove('card-open'); if (moving === 'queue') moving = ''; $('#sheet').hidden = $('#sheet-bg').hidden = true; $('#sheet').innerHTML = ''; }
+function sheetOut(){
+  const el = $('#sheet'); if (el.hidden || calmly.matches) return;
+  const o = el.cloneNode(true), b = $('#sheet-bg').cloneNode(), dark = getComputedStyle($('#sheet-bg')).backgroundColor, card = el.classList.contains('card'); o.removeAttribute('id'); o.classList.add('sheet-o'); b.removeAttribute('id'); b.className = 'bg-o'; b.style.background = dark;
+  el.after(b, o); o.scrollTop = el.scrollTop;
+  b.animate([{opacity: 1}, {opacity: 0}], {duration: 190, fill: 'forwards'});
+  o.animate(card ? [{opacity: 1}, {transform: 'translateY(-50%) scale(.94)', opacity: 0}] : [{transform: 'none'}, {transform: 'translateY(100%)'}], {duration: card ? 150 : 210, easing: 'cubic-bezier(.4,0,.7,.4)', fill: 'forwards'}).finished.then(() => { o.remove(); b.remove(); }).catch(() => {});
+}
+function closeSheet(){ $('#app').classList.remove('card-open'); if (moving === 'queue') moving = ''; sheetOut(); $('#sheet').hidden = $('#sheet-bg').hidden = true; $('#sheet').innerHTML = ''; }
 $('#sheet-bg').onclick = closeSheet;
 function trackDo(m, k, it){
   const a = tracks.get(k)?.a || playAlbumOf(it);
@@ -1254,7 +1307,7 @@ function tdLoadInfo(){ run('tidyInfo').then(r => { if (r?.n !== tdInfo.n){ tdInf
 
 VIEWS.tidy = () => {
   const I = info(), old = !I.lastSync || Date.now() - I.lastSync > 86400000;
-  let h = backLink('설정') + headBig('폰 음악 정리') + `<p class="note">폰에 원래 있던 곡을 PC와 같은 폴더로 옮겨요. 파일을 지우거나 다시 받지 않아요.</p>`;
+  let h = backLink(prevName()) + headBig('폰 음악 정리') + `<p class="note">폰에 원래 있던 곡을 PC와 같은 폴더로 옮겨요. 파일을 지우거나 다시 받지 않아요.</p>`;
   if (!lib) return h + noLib();
   const src = tidySrc(), total = src.reduce((n, p) => n + (tdCount?.[p] || 0), 0);
   h += `<div class="fl"><h4>곡을 찾을 폴더</h4>${src.map((p, i) => fdRow(p, tdCount ? `${tdCount[p] || 0}곡` : '세는 중…', `<button class="lk" data-tds="${i}">빼기</button>`)).join('') || '<p class="nof">정리할 곡이 들어 있는 폴더를 골라 주세요. 고른 폴더 안의 곡만 살펴봐요.</p>'}<button class="lk" data-act="srcView">폴더 ${src.length ? '더 고르기' : '고르기'}</button></div>
@@ -1287,7 +1340,7 @@ VIEWS.dirs = v => {
 };
 const fdLeave = () => { const st = stacks[tab]; while (st.length > 1 && here().v === 'dirs') st.pop(); render(); scrollTo(0, here().y || 0); };
 const okFiles = () => { if (info().storage) return true; toast('설정에서 「모든 파일 접근」을 먼저 허용해 주세요', 3500); run('storagePerm').catch(() => {}); return false; };
-const fdFrom = () => here().v === 'tidy' ? '폰 음악 정리' : '설정';
+const fdFrom = () => here().v === 'tidy' ? '폰 음악 정리' : here().v === 'setp' ? setName(here().p) : '설정';
 function fdNew(){
   const v = here(); openSheet(`<h3>새 폴더</h3><p class="txt">「${esc(v.p || '내장 저장공간')}」 안에 만들어요.</p><div class="form" style="padding-top:0"><input id="nl" placeholder="이름" maxlength="80"></div><div class="acts2"><button class="btn" data-n="0">취소</button><button class="btn p" data-n="1">만들기</button></div>`);
   $('#nl').focus();
@@ -1338,7 +1391,7 @@ VIEWS.tidyList = v => {
 VIEWS.tidyDone = () => {
   if (!td?.done) return VIEWS.tidy();
   const d = td.done, r = (act, b, s, end) => `<button class="r" data-act="${act}"><p><b>${b}</b><span>${s}</span></p>${end || `<i class="ch">${ic('right')}</i>`}</button>`;
-  let h = backLink('설정') + `<div class="dn"><i>${ic('check')}</i><b>${d.moved}곡을 옮겼어요</b><span>이제 앱에서 폰에 있는 곡으로 보여요</span></div><div class="set"><div class="card">`;
+  let h = backLink(prevName()) + `<div class="dn"><i>${ic('check')}</i><b>${d.moved}곡을 옮겼어요</b><span>이제 앱에서 폰에 있는 곡으로 보여요</span></div><div class="set"><div class="card">`;
   if (d.skipped.length) h += `<div class="r"><p><b>옮기지 못한 곡 ${d.skipped.length}곡</b><span>${esc(d.skipped.slice(0, 3).join(', '))}${d.skipped.length > 3 ? ' 외' : ''} · 원래 자리에 그대로 있어요</span></p></div>`;
   if (td.dup.length) h += r('tidyDup', `겹치는 곡 ${td.dup.length}곡`, '새 위치에 이미 있어서 그대로 두었어요');
   if (td.fmt.length) h += r('tidyChk', `형식이 다른 곡 ${td.fmt.length}곡`, 'PC의 파일을 새로 받을 수 있어요');
@@ -1485,7 +1538,8 @@ document.addEventListener('click', e => {
   const mr = moving === 'page' && t.closest('.mv [data-mv]'); if (mr){ if (mr.dataset.play && !t.closest('.grip')) trackSheet(mr.dataset.play); return; }
   const act = t.closest('[data-act]'); if (act){ const a = act.dataset.act; if (a.startsWith('tab:')) return goTab(a.slice(4)); ACTS[a]?.(); return; }
   const pk = t.closest('[data-pick]'); if (pk){ const [k, side] = pk.dataset.pick.split('|'); syncPick[k] = side; conflictSheet(); return; }
-  const fl = t.closest('[data-flag]'); if (fl){ const I = info(), k = fl.dataset.flag; SA?.setFlag(k, !I[k]); render(); return; }
+  const sp = t.closest('[data-setp]'); if (sp) return go({v: 'setp', p: sp.dataset.setp});
+  const fl = t.closest('[data-flag]'); if (fl){ const I = info(), k = fl.dataset.flag; SA?.setFlag(k, !I[k]); infoNow = null; render(); return; }
   const md = t.closest('[data-mode]'); if (md){ setPref('libMode', md.dataset.mode); here().mode = md.dataset.mode; render(); return; }
   const pr = t.closest('[data-per]'); if (pr) return pickPer(pr.dataset.per);
   const rk = t.closest('[data-rank]'); if (rk) return pickRank(+rk.dataset.rank);
@@ -1518,7 +1572,7 @@ applyTitleFont();
 function titleFontSheet(){
   titleCss(); const name = lastState?.item?.t || '곡 제목 Title タイトル', now = tfontNow()[0];
   openSheet(`<h3>곡 제목 글꼴</h3><div class="tfp">${TFONTS.map(([k, l, v]) => { const [fam, w, z] = v.split('|'); return `<button class="it" data-tf="${k}">${k === now ? ic('check') : '<span style="width:21px;flex:none"></span>'}<p><small>${l}</small><b class="one" style="font-family:${esc(fam ? fam + ',var(--font)' : 'var(--font)')};font-weight:${w || 680};font-size:${19 * (z || 1)}px">${esc(name)}</b></p></button>`; }).join('')}</div>`);
-  $('#sheet').onclick = e => { const x = e.target.closest('[data-tf]'); if (!x) return; setPref('titleFont', x.dataset.tf); applyTitleFont(); const y = scrollY; if (here().v === 'set'){ render(); scrollTo(0, y); } titleFontSheet(); };
+  $('#sheet').onclick = e => { const x = e.target.closest('[data-tf]'); if (!x) return; setPref('titleFont', x.dataset.tf); applyTitleFont(); const y = scrollY; if (here().v === 'setp'){ render(); scrollTo(0, y); } titleFontSheet(); };
 }
 function fontSheet(){
   openSheet(`<h3>글꼴</h3><div class="fontpick">${FONTS.map(f => `<button class="it" data-font="${f[0]}" style="font-family:${f[2]}">${f[0] === fontNow() ? ic('check') : '<span style="width:22px"></span>'}<b>${f[1]}</b><span class="sm">가나다 ABC あいう</span></button>`).join('')}</div>`);
