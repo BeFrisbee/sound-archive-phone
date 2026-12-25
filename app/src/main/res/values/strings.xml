@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_about">재생 중인 곡의 커버와 제목. 커버의 왼쪽은 이전 곡, 가운데는 재생과 일시정지, 오른쪽은 다음 곡이에요.</string>
+</resources>

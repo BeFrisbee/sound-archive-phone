@@ -148,11 +148,14 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		return START_NOT_STICKY;
 	}
 
-	/** Started by the earphones' button: Android wants the notification up at once, whatever happens next. */
+	/** Started by the earphones' button or the widget: Android wants the notification up at once, whatever happens next. */
 	void wake(String what) {
-		goForeground();
+		h.removeCallbacks(rest); foreground = false; goForeground();   // asked for anew each time, even when it is up already
 		if (cur() == null) { stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; stopSelf(); return; }
-		if ("next".equals(what)) next(true); else if ("prev".equals(what)) prev(); else if (!playing) resume();
+		if ("next".equals(what)) next(true);
+		else if ("prev".equals(what)) { if (mp == null && lastPos() > 4000) load(0, true); else prev(); }
+		else if ("toggle".equals(what) && (playing || buffering && wantPlay)) pause();   // the widget
+		else if (!playing) resume();
 		if (!playing && !wantPlay) restLater(REST);
 	}
 
@@ -573,6 +576,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			art = null; artFor = null;   // not here yet: looked for again the next time
 			File f = App.cover(this, ak, c.optString("cv"));
 			if (f.isFile()) try { art = BitmapFactory.decodeFile(f.getPath()); artFor = ak; } catch (Exception ignored) {}
+			else { File in = Art.here(this, c); if (in != null) try { art = Art.read(in, 320); } catch (Exception ignored) {} Art.fetch(this, c, () -> h.post(() -> { if (self == this) { meta(); note(); } })); }
 		}
 		long dur = 0; try { if (mp != null && prepared) dur = mp.getDuration(); } catch (Exception ignored) {}
 		if (dur <= 0) dur = c.optInt("d") * 1000L;
@@ -582,7 +586,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 				.putString(MediaMetadata.METADATA_KEY_ALBUM, c.optString("al"))
 				.putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
 		if (art != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
-		session.setMetadata(m.build());
+		session.setMetadata(m.build()); Widget.refresh(this);
 	}
 
 	PendingIntent act(String a, int code) {

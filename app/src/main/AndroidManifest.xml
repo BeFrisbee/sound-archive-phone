@@ -53,6 +53,13 @@
             android:name=".Fetching"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- the home-screen widget -->
+        <receiver android:name=".Widget" android:exported="true" android:label="재생 중인 곡">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget" />
+        </receiver>
         <!-- the earphones' play button, after the player's service has ended -->
         <receiver android:name=".ButtonReceiver" android:exported="true">
             <intent-filter>
