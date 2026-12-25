@@ -655,19 +655,27 @@ VIEWS.album = v => {
 };
 
 /* ---------- search ---------- */
-VIEWS.search = v => headBig('검색') + `<div id="sres">${searchHtml(v.q || '')}</div><label class="sf">${ic('search')}<input id="q" type="text" placeholder="앨범, 곡, 아티스트" value="${esc(v.q || '')}" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false"><button data-act="clearQ" aria-label="지우기"${v.q ? '' : ' hidden'}>${ic('x')}</button></label>`;
+VIEWS.search = v => headBig('검색') + `<div id="sres">${searchHtml(v.q || '')}</div><label class="sf">${ic('search')}<input id="q" type="text" placeholder="앨범, 곡, 아티스트, 검색 태그" value="${esc(v.q || '')}" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false"><button data-act="clearQ" aria-label="지우기"${v.q ? '' : ' hidden'}>${ic('x')}</button></label>`;
 function markQ(text, q){ q = q.trim(); const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1; return i < 0 ? esc(text) : esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length)); }
+// the PC's search tags (search_tags.txt): words given to a folder find every album inside it
+let stagFor = null, stags = new Map();
+function tagHit(a, n){
+  if (stagFor !== lib){ stagFor = lib; stags = new Map((lib.stags || []).map(([p, w]) => [p, w.split(',').map(norm).filter(Boolean)])); }
+  for (let p = a.k.replace(/\/$/, ''); p; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''){ const w = stags.get(p); if (w && w.some(x => x.includes(n))) return true; }
+  return false;
+}
 function searchHtml(q){
   if (!lib) return noLib();
   const n = norm(q); if (!n) return '';
-  const as = lib.albums.filter(a => norm(a.k).includes(n) || norm(a.t).includes(n) || norm(a.ar).includes(n)).slice(0, 30);
+  const own = lib.albums.filter(a => norm(a.k).includes(n) || norm(a.t).includes(n) || norm(a.ar).includes(n)), has = new Set(own);
+  const found = [...own, ...lib.albums.filter(a => !has.has(a) && tagHit(a, n))], as = here().allA ? found : found.slice(0, 30);
   const ts = []; for (const t of tracks.values()){ if (norm(t.t).includes(n) || norm(t.ar).includes(n)) ts.push(t); if (ts.length >= 60) break; }
   if (!as.length && !ts.length) return `<p class="empty">「${esc(q)}」에 맞는 게 없어요.</p>`;
-  return (as.length ? `<div class="sec"><b>앨범</b><small>${as.length}${as.length >= 30 ? '장 넘게' : '장'}</small></div><div class="rows">${as.map(a => `<div class="row${away(...a.tracks)}" role="button" data-album="${esc(a.k)}">${cvHtml(a)}<p><b class="one">${markQ(a.l ? a.t + ' 개별곡' : a.t, q)}</b><span class="one">${cloud(...a.tracks)}${esc([a.ar, a.tracks.length + '곡'].filter(Boolean).join(' · '))}</span></p><button class="mo pl" data-playalb="${esc(a.k)}" aria-label="재생">${icf('play')}</button></div>`).join('')}</div>` : '')
+  return (as.length ? `<div class="sec"><b>앨범</b><small>${found.length}장</small></div><div class="rows">${as.map(a => `<div class="row${away(...a.tracks)}" role="button" data-album="${esc(a.k)}">${cvHtml(a)}<p><b class="one">${markQ(a.l ? a.t + ' 개별곡' : a.t, q)}</b><span class="one">${cloud(...a.tracks)}${esc([a.ar, a.tracks.length + '곡'].filter(Boolean).join(' · '))}</span></p><button class="mo pl" data-playalb="${esc(a.k)}" aria-label="재생">${icf('play')}</button></div>`).join('')}</div>${found.length > as.length ? `<button class="lk tda" data-act="allAlbums">앨범 ${found.length}장 모두 보기</button>` : ''}` : '')
     + (ts.length ? `<div class="sec"><b>곡</b><small>${ts.length}${ts.length >= 60 ? '곡 넘게' : '곡'}</small></div><div class="rows">${ts.map(t => songRow(t, {name: markQ(t.t, q)})).join('')}</div>` : '');
 }
-function openFind(q){ if (tab !== 'find') goTab('find'); stacks.find.length = 1; stacks.find[0].q = q; render(); scrollTo(0, 0); }
-document.addEventListener('input', e => { if (e.target.id === 'q'){ here().q = e.target.value; $('#sres').innerHTML = searchHtml(e.target.value); $('.sf button').hidden = !e.target.value; scrollTo(0, 0); } });
+function openFind(q){ if (tab !== 'find') goTab('find'); stacks.find.length = 1; stacks.find[0].q = q; stacks.find[0].allA = false; render(); scrollTo(0, 0); }
+document.addEventListener('input', e => { if (e.target.id === 'q'){ here().q = e.target.value; here().allA = false; $('#sres').innerHTML = searchHtml(e.target.value); $('.sf button').hidden = !e.target.value; scrollTo(0, 0); } });
 
 /* ---------- playlists ---------- */
 const listSub = l => { const ts = l.items.map(k => tracks.get(k)).filter(Boolean), n = ts.filter(t => local.has(t.k)).length, dur = ts.reduce((s, t) => s + (t.dur || 0), 0);
@@ -1457,6 +1465,7 @@ const ACTS = {
   syncNow: () => syncNow(),
   syncGo: () => { closeSheet(); syncFinish(syncPick); },
   ...TIDY,
+  allAlbums: () => { here().allA = true; const y = scrollY; render(); scrollTo(0, y); },
   phoneView: () => go({v: 'phone'}),
   storagePerm: () => run('storagePerm'),
   notifPerm: () => run('notifPerm').then(() => setTimeout(render, 1500)),
