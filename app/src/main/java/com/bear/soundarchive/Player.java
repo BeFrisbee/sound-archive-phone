@@ -101,7 +101,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			@Override public void onSkipToNext() { next(true); }
 			@Override public void onSkipToPrevious() { prev(); }
 			@Override public void onSeekTo(long p) { seek((int) p); }
-			@Override public void onStop() { pause(); }
+			@Override public void onStop() { pauseNow(); }
 		});
 		Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
 		session.setSessionActivity(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
@@ -235,6 +235,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 
 	// ---- playing ----
 	void load(int startMs, boolean play) {
+		try { if (playing && !dimming && mp != null && prepared && old == null && soft() && mp.isPlaying()) letGo(); } catch (Exception ignored) {}
 		release();
 		JSONObject c = cur();
 		error = ""; counted = false; listened = 0; lastMs = -1; paceFrom = 0; loadedTo = 0; seekTo = Math.max(0, startMs);
@@ -347,12 +348,49 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		if (mp == null) { h.removeCallbacks(again); tries = 0; if (cur() != null) { load(lastPos(), true); } return; }
 		if (!prepared) { wantPlay = true; state(); return; }
 		if (!askFocus()) { wantPlay = false; hold(); state(); return; }   // during a call, for example
-		mp.setVolume(duck, duck); mp.start(); playing = true; wantPlay = false; errors = 0; hold();
+		if (dimming) { dimming = false; brighten(); }   // pressed again while it was still growing quiet
+		else if (soft() && mp.getCurrentPosition() > 500) { gain = 0; brighten(); }   // the start of a song is heard as it is
+		else { h.removeCallbacks(ramp); gain = 1; }
+		loud(duck); mp.start(); playing = true; wantPlay = false; errors = 0; hold();
 		noisy(true); goForeground(); h.removeCallbacks(ticker); h.post(ticker);
 		state(); note(); meta();
 	}
 
+	/* The sound comes and goes softly when the person starts or stops it. */
+	static final int SOFT = 400, SKIP = 200;
+	float gain = 1; boolean dimming; long rampAt; float rampFrom; MediaPlayer tail; long tailAt; float tailVol;
+	boolean soft() { return prefs().getBoolean("soft", true); }
+	void brighten() { rampAt = android.os.SystemClock.elapsedRealtime(); rampFrom = gain; h.removeCallbacks(ramp); h.post(ramp); }
+	final Runnable ramp = new Runnable() { @Override public void run() {
+		float k = Math.min(1, (android.os.SystemClock.elapsedRealtime() - rampAt) / (float) SOFT); gain = dimming ? rampFrom * (1 - k) : rampFrom + (1 - rampFrom) * k;
+		loud(duck);
+		if (k < 1) h.postDelayed(this, 20); else if (dimming) quiet();
+	} };
+	/** The end of growing quiet: now it really stops. */
+	void quiet() {
+		h.removeCallbacks(ramp); if (!dimming) return; dimming = false;
+		try { if (mp != null && prepared && mp.isPlaying()) mp.pause(); } catch (Exception ignored) {}
+		gain = 1; loud(duck); if (!playing) { savePlace(); state(); }
+	}
+	/** Skipped by hand: the song that was playing goes on for a moment, growing quiet, while the next one is opened. */
+	void letGo() {
+		dropNext(); tailEnd(); tail = mp; tailVol = duck * gain; tailAt = android.os.SystemClock.elapsedRealtime(); mp = null; h.post(tailing);
+	}
+	final Runnable tailing = new Runnable() { @Override public void run() {
+		if (tail == null) return; float k = (android.os.SystemClock.elapsedRealtime() - tailAt) / (float) SKIP; if (k >= 1) { tailEnd(); return; }
+		try { tail.setVolume(tailVol * (1 - k), tailVol * (1 - k)); } catch (Exception ignored) {} h.postDelayed(this, 20);
+	} };
+	void tailEnd() { h.removeCallbacks(tailing); if (tail != null) try { tail.release(); } catch (Exception ignored) {} tail = null; }
+
 	void pause() {
+		boolean go = playing && !dimming && old == null && mp != null && prepared && soft() && left() > SOFT + 300; try { go = go && mp.isPlaying(); } catch (Exception e) { go = false; }
+		if (!go) { if (!dimming) pauseNow(); return; }
+		if (linked) try { mp.setNextMediaPlayer(null); linked = false; } catch (Exception ignored) {}
+		dimming = true; h.removeCallbacks(cross); tick(); playing = false; noisy(false); hold(); save(); brighten(); state(); note(); restLater(REST);
+	}
+	/** At once: the earphones came out, a call came in, the app was closed. */
+	void pauseNow() {
+		quiet(); tailEnd();
 		wantPlay = false; endFade(); h.removeCallbacks(cross);
 		if (mp == null) { h.removeCallbacks(again); buffering = false; }   // was waiting to try the connection again
 		if (mp != null && prepared && mp.isPlaying()) mp.pause();
@@ -393,14 +431,14 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	}
 	boolean lostTransient;
 	@Override public void onAudioFocusChange(int f) {
-		if (f == AudioManager.AUDIOFOCUS_LOSS) { lostTransient = false; pause(); }
-		else if (f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) { if (playing) { lostTransient = true; pause(); } }
+		if (f == AudioManager.AUDIOFOCUS_LOSS) { lostTransient = false; pauseNow(); }
+		else if (f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) { if (playing) { lostTransient = true; pauseNow(); } }
 		else if (f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) { if (mp != null && playing) loud(.3f); }
 		else if (f == AudioManager.AUDIOFOCUS_GAIN) { loud(1f); if (lostTransient) { lostTransient = false; resume(); } }
 	}
 
 	final BroadcastReceiver noisyRx = new BroadcastReceiver() {
-		@Override public void onReceive(Context c, Intent i) { pause(); }
+		@Override public void onReceive(Context c, Intent i) { pauseNow(); }
 	};
 	void noisy(boolean on) {
 		if (on == noisyOn) return; noisyOn = on;
@@ -483,9 +521,9 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	void endFade() {
 		h.removeCallbacks(fader); if (old == null) return;
 		try { old.release(); } catch (Exception ignored) {} old = null;
-		if (mp != null) try { mp.setVolume(duck, duck); } catch (Exception ignored) {}
+		loud(duck);
 	}
-	void loud(float v) { duck = v; if (mp != null && old == null) try { mp.setVolume(v, v); } catch (Exception ignored) {} }
+	void loud(float v) { duck = v; if (mp != null && old == null) try { mp.setVolume(v * gain, v * gain); } catch (Exception ignored) {} }
 	void dropNext() {
 		h.removeCallbacks(cross);
 		if (linked && mp != null) try { mp.setNextMediaPlayer(null); } catch (Exception ignored) {}
@@ -641,13 +679,13 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	}
 
 	void stopAll() {
-		pause(); release(); h.removeCallbacks(rest); if (foreground) { stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; }
+		pauseNow(); release(); h.removeCallbacks(rest); if (foreground) { stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; }
 		NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE); nm.cancel(NOTE);
 		stopSelf();
 	}
 
 	void release() {
-		h.removeCallbacks(ticker); h.removeCallbacks(slow); h.removeCallbacks(again); h.removeCallbacks(skip); dropNext(); nxtBad = null; h.removeCallbacks(fader);
+		h.removeCallbacks(ramp); dimming = false; gain = 1; h.removeCallbacks(ticker); h.removeCallbacks(slow); h.removeCallbacks(again); h.removeCallbacks(skip); dropNext(); nxtBad = null; h.removeCallbacks(fader);
 		if (old != null) { try { old.release(); } catch (Exception ignored) {} old = null; }
 		if (mp != null) { try { mp.release(); } catch (Exception ignored) {} mp = null; }
 		prepared = false; playing = false; hold();
@@ -726,7 +764,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	@Override public void onTaskRemoved(Intent root) { if (!playing) stopAll(); }
 
 	@Override public void onDestroy() {
-		save(); release(); h.removeCallbacksAndMessages(null); noisy(false); ahead.close();
+		save(); release(); tailEnd(); h.removeCallbacksAndMessages(null); noisy(false); ahead.close();
 		if (focus != null) am.abandonAudioFocusRequest(focus);
 		session.release();
 		if (self == this) self = null;

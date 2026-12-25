@@ -45,6 +45,7 @@ const P = {
   album: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
   nx: '<path fill="currentColor" fill-rule="evenodd" d="M12 2.8a9.2 9.2 0 1 0 0 18.4 9.2 9.2 0 0 0 0-18.4zM6.9 10.6h10.2v2.8H6.9z"/>',
   cloud: '<path d="M7 18.5a4.3 4.3 0 0 1-.5-8.6 5.8 5.8 0 0 1 11.2 1.3 3.7 3.7 0 0 1-.4 7.3z"/>',
+  sortD: '<path d="M7 5v14M3.500 15.500 7 19l3.500-3.500M13 6.500h8M13 12h6M13 17.500h4"/>', sortU: '<path d="M7 19V5M3.500 8.500 7 5l3.500 3.500M13 6.500h8M13 12h6M13 17.500h4"/>',
   sPc: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20.5h6M12 16.5v4"/>', sPlay: '<path d="M4 12h3l2.5-6 4 12 2.500-6h4"/>', sData: '<path d="M12 4v11M7.500 10.500 12 15l4.500-4.500M5 19.500h14"/>',
   sPhone: '<path d="M3.500 6.500h6l2 2.500h9v9.500h-17z"/>', sSync: '<path d="M19.500 8.500A8 8 0 0 0 5 7.500M4.500 4v4h4M4.500 15.500A8 8 0 0 0 19 16.500M19.500 20v-4h-4"/>', sLook: '<circle cx="12" cy="12" r="8.500"/><path d="M12 3.500v17M12 7h7M12 12h8.500M12 17h7"/>', sApp: '<circle cx="12" cy="12" r="8.500"/><path d="M12 11v5M12 8v.1"/>',
   star: '<path d="M11.5 2.9a.55.55 0 0 1 1 0l2.3 4.6a2 2 0 0 0 1.5 1.1l5.1.8a.55.55 0 0 1 .3.95l-3.7 3.6a2 2 0 0 0-.6 1.8l.9 5.1a.55.55 0 0 1-.8.6l-4.6-2.4a2 2 0 0 0-1.8 0l-4.6 2.4a.55.55 0 0 1-.8-.6l.9-5.1a2 2 0 0 0-.6-1.8L1.8 10.4a.55.55 0 0 1 .3-.95l5.1-.8a2 2 0 0 0 1.5-1.1z"/>',
@@ -250,7 +251,7 @@ function lift(){
   if (['lib', 'folder'].includes(here().v)) here().page = {g, of: pageOf()};   // a long list is kept, to be there at once on the way back
   return g;
 }
-const pageOf = () => [dataN, libFrom, levelOf(here().mode || (here().v === 'lib' ? pref('libMode', 'folders') : 'folders')), here().mode, innerWidth].join('|');
+const pageOf = () => [dataN, libFrom, levelOf(here().mode || (here().v === 'lib' ? pref('libMode', 'folders') : 'folders')), here().mode, innerWidth, JSON.stringify(sortF())].join('|');
 // the screen come back to: the kept list if nothing has changed since, else drawn anew
 function arrive(){
   const v = here(), k = v.page; v.page = null;
@@ -474,6 +475,56 @@ function pickPer(p){
 }
 const slideIn = (sel, dir) => document.querySelector(sel)?.animate([{transform: `translateX(${dir * 24}%)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: 240, easing: 'cubic-bezier(.2,.75,.25,1)'});
 
+/* ---------- putting lists in order ---------- */
+/* Two of them: the folders and albums (one choice for the whole library) and the songs in an album (kept for that album alone).
+   The usual way round goes down, from the first or the most; the other way goes up. What has no value (no year, no stars) always comes last. */
+const SORTF = [['name', '이름'], ['artist', '아티스트'], ['year', '연도'], ['rating', '별점'], ['plays', '많이 들은'], ['added', '추가한 날짜']];
+const SORTT = [['no', '트랙 번호'], ['title', '제목'], ['file', '파일 이름'], ['artist', '아티스트'], ['rating', '별점'], ['plays', '많이 들은'], ['dur', '길이']];
+const sortF = () => ({by: 'name', up: false, first: false, ...pref('sortF', {})}), sortT = a => ({by: 'no', up: false, ...pref('sortT', {})?.[a.k]});
+const byText = (x, y) => String(x).localeCompare(String(y), 'ko', {numeric: true, sensitivity: 'base'});
+// val: a text, or a number whose larger values come first
+function sorted(list, val, name, up){
+  const none = v => v == null || v === '' || v === 0, l = list.map(x => [x, val(x), name(x)]);
+  return l.sort(([, a, m], [, b, n]) => none(a) || none(b) ? none(a) - none(b) || byText(m, n) : (typeof a === 'number' ? b - a : byText(a, b)) * (up ? -1 : 1) || byText(m, n)).map(x => x[0]);
+}
+const plays = a => a.tracks.reduce((s, t) => s + (lib.total[t.k] || 0), 0);
+// what a folder or an album (as = the albums in it) counts as
+function sortVal(by, name, as){
+  if (by === 'name') return name;
+  if (by === 'artist'){ const l = [...new Set(as.map(a => a.ar).filter(Boolean))]; return as.length === 1 || l.length === 1 ? l[0] || '' : name; }
+  if (by === 'year') return Math.max(0, ...as.map(a => parseInt(a.y, 10) || 0));
+  if (by === 'rating'){ const l = as.map(a => albumRating(a.k)).filter(Boolean); return l.length ? l.reduce((s, x) => s + x, 0) / l.length : 0; }
+  if (by === 'plays') return as.reduce((s, a) => s + plays(a), 0);
+  return Math.max(0, ...as.map(a => a.ad || 0));
+}
+const dayText = t => { const d = new Date(t); return `${String(d.getFullYear()).slice(2)}.${d.getMonth() + 1}.${d.getDate()}`; };
+const sortShow = (by, v, one) => !v || by === 'name' || by === 'artist' ? '' : by === 'year' ? String(v) : by === 'plays' ? v + '회' : by === 'added' ? dayText(v) : one ? starHtml(v, 's-sm') : v.toFixed(1) + '점';
+// folders and albums as they stand in a list: [{key, …, sv}]
+function sortItems(items){
+  const {by, up, first} = sortF(), l = sorted(items, x => x.sv, x => x.t, up); for (const x of l) x.v = sortShow(by, x.sv, !x.dir), x.vt = by === 'rating' && x.sv ? x.sv.toFixed(1).replace('.0', '') + '점' : x.v;
+  return first ? [...l.filter(x => x.dir), ...l.filter(x => !x.dir)] : l;
+}
+function songsOf(a){
+  const {by, up} = sortT(a), l = a.tracks; if (by === 'no') return up ? [...l].reverse() : l;
+  return sorted(l, {title: t => t.t, file: t => baseOf(t.k), artist: t => t.ar || '', rating: t => rating(t.k), plays: t => lib.total[t.k] || 0, dur: t => t.dur || 0}[by], t => t.t, up);
+}
+const songsAsUsual = a => { const {by, up} = sortT(a); return by === 'no' && !up; };
+const sortBtn = (what, on, up) => `<button class="ico srt${on ? ' on' : ''}" data-act="${what}" aria-label="정렬">${ic(up ? 'sortU' : 'sortD')}</button>`;
+const sortFBtn = () => { const s = sortF(); return sortBtn('sortF', s.by !== 'name' || s.up, s.up); };
+const sortTBtn = a => sortBtn('sortT', !songsAsUsual(a), sortT(a).up);
+function sortSheet(a){
+  const now = a ? sortT(a) : sortF(), list = a ? SORTT : SORTF, noDay = !a && !(lib.ver >= 6);
+  openSheet(`<div class="sth"><h3>정렬</h3><div class="sdr">${[[0, 'sortD', '아래로'], [1, 'sortU', '위로 (거꾸로)']].map(([u, i, l]) => `<button data-sd="${u}" class="${!!u === !!now.up ? 'on' : ''}" aria-pressed="${!!u === !!now.up}" aria-label="${l}">${ic(i)}</button>`).join('')}</div></div>
+    ${list.map(([k, l]) => `<button class="so${k === now.by ? ' on' : ''}" data-sb="${k}"><i></i>${l}${k === 'added' && noDay ? '<small>PC 앱 업데이트 필요</small>' : ''}</button>`).join('')}
+    ${a || here().v === 'lib' && (here().mode || pref('libMode', 'folders')) !== 'folders' ? '' : `<button class="sf1" data-sfirst><span>폴더를 먼저 보기</span><span class="tg${now.first ? ' on' : ''}"></span></button>`}`);
+  $('#sheet').onclick = e => { const b = e.target.closest('[data-sb],[data-sd],[data-sfirst]'); if (!b) return; const d = b.dataset;
+    if (d.sb === 'added' && noDay) return toast('PC 앱을 1.39.4로 업데이트하고 연결하면 쓸 수 있어요', 4000);
+    if (d.sb) now.by = d.sb; else if (d.sd) now.up = d.sd === '1'; else now.first = !now.first;
+    if (a){ const all = {...pref('sortT', {})}; if (now.by === 'no' && !now.up) delete all[a.k]; else all[a.k] = {by: now.by, up: now.up}; setPref('sortT', all); } else setPref('sortF', now);
+    render(); scrollTo(0, a ? scrollY : 0); const s = $('#sheet');
+    s.querySelectorAll('[data-sb]').forEach(x => x.classList.toggle('on', x.dataset.sb === now.by)); s.querySelectorAll('[data-sd]').forEach(x => { const y = (x.dataset.sd === '1') === !!now.up; x.classList.toggle('on', y); x.setAttribute('aria-pressed', y); }); s.querySelector('.tg')?.classList.toggle('on', !!now.first); };
+}
+
 /* ---------- library ---------- */
 // one list, five arrangements (pinch to change): small rows, medium rows, large rows, 4 across, 3 across
 const LEVELS = 5;
@@ -481,47 +532,49 @@ const MODES = [['folders', '폴더'], ['albums', '앨범'], ['phone', '폰에 �
 const levelOf = mode => Math.max(0, Math.min(LEVELS - 1, pref('lay.' + mode, mode === 'folders' ? 1 : 4)));
 VIEWS.lib = v => {
   const mode = v.mode || pref('libMode', 'folders');
-  let h = headBig('보관함', icb('shuffleAll', 'shuffle', '전체 셔플'));
+  let h = headBig('보관함', (lib ? sortFBtn() : '') + icb('shuffleAll', 'shuffle', '전체 셔플'));
   if (!lib) return h + noLib();
   h += offlineNote();
   h += `<div class="tabs">${MODES.map(([m, l]) => `<button data-mode="${m}" class="${m === mode ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   if (mode === 'folders') h += layHtml(nodeItems(tree, true), mode);
-  else if (mode === 'albums') h += layHtml(lib.albums.filter(a => !a.l).sort((x, y) => x.t.localeCompare(y.t, 'ko')).map(albumItem), mode);
+  else if (mode === 'albums') h += layHtml(sortItems(lib.albums.filter(a => !a.l).map(albumItem)), mode);
   else { const list = lib.albums.filter(a => a.tracks.some(t => local.has(t.k)));
-    h += list.length ? layHtml(list.map(albumItem), mode) : `<p class="empty">폰에 받은 곡이 아직 없어요.<br>앨범을 열고 받기 버튼을 누르면 받아져요.</p>`; }
+    h += list.length ? layHtml(sortItems(list.map(albumItem)), mode) : `<p class="empty">폰에 받은 곡이 아직 없어요.<br>앨범을 열고 받기 버튼을 누르면 받아져요.</p>`; }
   return h;
 };
 function folderInfo(n){ const as = allAlbums(n), nt = as.reduce((s, a) => s + a.tracks.length, 0), dur = as.reduce((s, a) => s + a.tracks.reduce((x, t) => x + (t.dur || 0), 0), 0); return {as, nt, dur}; }
 const metaText = (nt, dur) => `${nt}곡${dur ? ' · ' + fmt(dur) : ''}`;
 function albumItem(a){
   const dur = a.tracks.reduce((x, t) => x + (t.dur || 0), 0), n = a.tracks.filter(t => local.has(t.k)).length;
-  return {key: 'a:' + a.k, attr: `data-album="${esc(a.k)}"`, a, t: a.l ? a.t + ' 개별곡' : a.t, s: [a.ar || (a.path.length > 1 ? a.path[a.path.length - 2] : ''), n && n < a.tracks.length ? n + '곡 폰에 있음' : ''].filter(Boolean).join(' · '),
+  return {alb: a, sv: sortVal(sortF().by, a.l ? a.t + ' 개별곡' : a.t, [a]), key: 'a:' + a.k, attr: `data-album="${esc(a.k)}"`, a, t: a.l ? a.t + ' 개별곡' : a.t, s: [a.ar || (a.path.length > 1 ? a.path[a.path.length - 2] : ''), n && n < a.tracks.length ? n + '곡 폰에 있음' : ''].filter(Boolean).join(' · '),
     m: metaText(a.tracks.length, dur), cl: cloud(...a.tracks), cls: away(...a.tracks)};
 }
 // a folder's contents: sub-folders and the albums right in it (a folder holding just one album opens that album)
 function nodeItems(n, withOwn){
   const own = withOwn ? n.albums.map(a => ({name: a.t, path: a.path, kids: new Map(), albums: [a]})) : n.albums.map(a => ({name: a.t, path: a.path, kids: new Map(), albums: [a]}));
-  const kids = [...n.kids.values(), ...own].sort((x, y) => x.name.localeCompare(y.name, 'ko'));
-  return kids.map(c => { const {as, nt, dur} = folderInfo(c), single = !c.kids.size && c.albums.length === 1 && !c.loose;
-    if (single) return {...albumItem(c.albums[0]), t: c.name, key: 'a:' + c.albums[0].k};
-    return {key: 'f:' + c.path.join('/'), attr: `data-folder="${esc(c.path.join('/'))}"`, a: nodeCover(c), t: c.name, s: folderSub(as),
-      m: metaText(nt, dur), dir: true, cl: cloud(...as.flatMap(a => a.tracks)), cls: away(...as.flatMap(a => a.tracks))}; });
+  const kids = [...n.kids.values(), ...own], by = sortF().by;
+  return sortItems(kids.map(c => { const {as, nt, dur} = folderInfo(c), single = !c.kids.size && c.albums.length === 1 && !c.loose;
+    if (single) return {...albumItem(c.albums[0]), ...(by === 'name' ? {sv: c.name} : {}), t: c.name, key: 'a:' + c.albums[0].k};
+    return {node: c, sv: sortVal(by, c.name, as.filter(a => !a.l || as.length === 1)), key: 'f:' + c.path.join('/'), attr: `data-folder="${esc(c.path.join('/'))}"`, a: nodeCover(c), t: c.name, s: folderSub(as),
+      m: metaText(nt, dur), dir: true, cl: cloud(...as.flatMap(a => a.tracks)), cls: away(...as.flatMap(a => a.tracks))}; }));
 }
+// every song of a folder in the order its lists show
+function songsIn(n){ return [...nodeItems(n, false).flatMap(x => x.node ? songsIn(x.node) : songsOf(x.alb)), ...(n.loose ? songsOf(n.loose) : [])]; }
 function folderSub(as){
   const al = as.filter(a => !a.l), on = al.filter(a => a.tracks.some(t => local.has(t.k))).length, all = al.length && as.every(a => allHere(a.tracks));
   return (al.length ? `앨범 ${al.length}장` : `개별곡 ${as.reduce((s, a) => s + a.tracks.length, 0)}곡`) + (all ? ' · 모두 폰에 있음' : on ? ` · ${on}장 폰에 있음` : '');
 }
 function layHtml(items, mode){
   const lv = levelOf(mode);
-  return `<div class="lay l${lv}" data-lay="${mode}">${items.map(x => `<button class="it${x.cls || ''}" data-key="${esc(x.key)}" ${x.attr}>${cvHtml(x.a)}<b class="t one">${esc(x.t)}</b><span class="s one">${x.cl}${esc(x.s)}</span><small class="m">${x.m}</small><span class="k">${x.dir ? `<i class="ch">${ic('right')}</i>` : ''}</span></button>`).join('')}</div>`;
+  return `<div class="lay l${lv}" data-lay="${mode}">${items.map(x => `<button class="it${x.cls || ''}" data-key="${esc(x.key)}" ${x.attr}>${cvHtml(x.a)}<b class="t one">${esc(x.t)}</b><span class="s one">${x.cl}${esc(lv > 2 && x.vt ? x.vt : x.s)}</span><small class="m">${x.m}</small><span class="k">${lv < 3 && x.v ? `<span class="vl">${x.v}</span>` : ''}${x.dir ? `<i class="ch">${ic('right')}</i>` : ''}</span></button>`).join('')}</div>`;
 }
 VIEWS.folder = v => {
   const n = lib && nodeAt(v.path);
   if (!n) return backLink('보관함') + noLib();
   const up = v.path.length > 1 ? v.path[v.path.length - 2] : '보관함';
-  let h = backLink(up) + headBig(n.name, icb('shuffleFolder', 'shuffle', '이 폴더 셔플') + playBtn('playFolder', '이 폴더 재생'));
+  let h = backLink(up) + headBig(n.name, (n.kids.size + n.albums.length ? sortFBtn() : '') + icb('shuffleFolder', 'shuffle', '이 폴더 셔플') + playBtn('playFolder', '이 폴더 재생'));
   h += layHtml(nodeItems(n, false), 'folders');
-  if (n.loose) h += `<div class="sec"><b>개별곡</b><small>${n.loose.tracks.length}곡</small></div>` + trackList(n.loose);
+  if (n.loose) h += `<div class="sec"><b>개별곡</b><small>${n.loose.tracks.length}곡</small>${sortTBtn(n.loose)}</div>` + trackList(n.loose);
   return h;
 };
 
@@ -730,8 +783,8 @@ async function needTags(k){
   tagWait.delete(k);
 }
 function trackList(a, disc){
-  const list = disc == null ? a.tracks : a.tracks.filter(t => (t.disc || 1) === disc);
-  return `<div class="tracks">${list.map((t, i) => `<div class="tr${nowKey() === t.k ? ' now' : ''}${away(t)}" role="button" data-play="${esc(t.k)}" data-ctx="album" data-long="track"><div class="nt"><em>${t.no || i + 1}</em><p><b class="one">${esc(t.t)}</b><span class="one">${esc([t.dur ? fmt(t.dur) : '', t.ar && t.ar !== a.ar ? t.ar : ''].filter(Boolean).join(' · '))}</span></p></div>${cloud(t)}${rowStars(t.k)}${moreBtn(t.k)}</div>`).join('')}</div>`;
+  const by = sortT(a).by, list = disc == null ? songsOf(a) : songsOf(a).filter(t => (t.disc || 1) === disc);
+  return `<div class="tracks">${list.map((t, i) => `<div class="tr${nowKey() === t.k ? ' now' : ''}${away(t)}" role="button" data-play="${esc(t.k)}" data-ctx="album" data-long="track"><div class="nt"><em>${t.no || i + 1}</em><p><b class="one">${esc(t.t)}</b><span class="one">${esc([t.dur ? fmt(t.dur) : '', t.ar && t.ar !== a.ar ? t.ar : ''].filter(Boolean).join(' · '))}</span></p></div>${cloud(t)}${by === 'plays' && lib.total[t.k] ? `<span class="vl">${lib.total[t.k]}회</span>` : rowStars(t.k)}${moreBtn(t.k)}</div>`).join('')}</div>`;
 }
 VIEWS.album = v => {
   const a = lib && albumsByKey.get(v.k);
@@ -739,11 +792,11 @@ VIEWS.album = v => {
   const n = a.tracks.filter(t => local.has(t.k)).length;
   const rated = a.tracks.map(t => isEx(t.k) ? 0 : rating(t.k)).filter(Boolean), avg = rated.length ? rated.reduce((s, x) => s + x, 0) / rated.length : 0;
   const upName = a.path.length > 1 ? a.path[a.path.length - 2] : '보관함';
-  const discs = [...new Set(a.tracks.map(t => t.disc || 1))].sort((x, y) => x - y);
-  if (!discs.includes(v.disc)) v.disc = a.tracks.find(t => t.k === nowKey())?.disc || discs[0];
+  const discs = sortT(a).by === 'no' ? [...new Set(a.tracks.map(t => t.disc || 1))].sort((x, y) => x - y) : [];   // in any other order the discs are mixed
+  if (discs.length && !discs.includes(v.disc)) v.disc = a.tracks.find(t => t.k === nowKey())?.disc || discs[0];
   return backLink(stacks[tab].length > 1 ? upName : '뒤로', icb('albumMenu', 'more', '앨범 메뉴')) + `<div class="alb">${cvHtml(a)}<div><h2>${esc(a.l ? a.t + ' 개별곡' : a.t)}</h2><p>${esc([a.ar, a.y, a.tracks.length + '곡'].filter(Boolean).join(' · '))}</p>
     ${a.l ? '' : starHtml(albumRating(a.k), 's-alb', 'a:' + a.k)}${avg ? `<small>곡 평균 ${avg.toFixed(1)}점</small>` : ''}</div></div>
-    <div class="acts">${icb('shuffleAlbum', 'shuffle', '셔플')}${n === a.tracks.length ? `<button class="ico" data-act="delAlbum" aria-label="폰에 있음">${have}</button>` : icb('getAlbum', 'save', '폰에 받기')}${icb('queueAlbum', 'plus', '큐에 넣기')}<span class="one">${n && n < a.tracks.length ? `${n}곡 폰에 있음` : ''}</span>${playBtn('playAlbum')}</div>`
+    <div class="acts">${icb('shuffleAlbum', 'shuffle', '셔플')}${n === a.tracks.length ? `<button class="ico" data-act="delAlbum" aria-label="폰에 있음">${have}</button>` : icb('getAlbum', 'save', '폰에 받기')}${icb('queueAlbum', 'plus', '큐에 넣기')}${sortTBtn(a)}<span class="one">${n && n < a.tracks.length ? `${n}곡 폰에 있음` : ''}</span>${playBtn('playAlbum')}</div>`
     + (discs.length > 1 ? `<div class="tabs dc">${discs.map(d => `<button data-disc="${d}" class="${d === v.disc ? 'on' : ''}">Disc ${d}</button>`).join('')}</div>` : '')
     + trackList(a, discs.length > 1 ? v.disc : null);
 };
@@ -838,6 +891,7 @@ const SETV = {
   pc: I => (setForm || !I.configured ? pcForm(I) : `<div class="card"><div class="r"><span class="dot ${libFrom === 'pc' ? 'ok' : 'bad'}"></span><p><b>${esc(I.pc || 'PC')}</b><span>${esc(I.host)}${libFrom === 'pc' ? ' · 연결됨' : ' · 연결 안 됨'}${I.pending ? ` · 보낼 변경 ${I.pending}개` : ''}</span></p><button class="lk" data-act="editPc">바꾸기</button></div></div>`)
     + `<div class="h">보관함</div><div class="card">${goRow('reload', '보관함 새로 받기', lib ? `앨범 ${lib.albums.length}장 · ${tracks.size}곡` : '아직 없음')}</div>`,
   play: I => `<div class="h">곡이 넘어갈 때</div><div class="card">${tgRow('ahead', '다음 곡 미리 받기', '신호가 약해도 이어서 들어요. 와이파이에서는 두 곡, 데이터로는 한 곡을 받아요', I.ahead)}${tgRow('gapless', '갭리스 재생', '다음 곡이 틈 없이 이어져요', I.gapless)}</div>
+    <div class="h">재생과 정지</div><div class="card">${tgRow('soft', '부드럽게 켜고 끄기', '재생하거나 멈출 때, 직접 곡을 넘길 때 소리가 서서히 바뀌어요', I.soft !== false)}</div>
     <div class="h">크로스페이드</div><div class="card"><div class="r xf"><p><b>겹치는 시간</b><em id="xf-v">${xfText(I.xfade)}</em><input type="range" id="xf" min="0" max="12" step="1" value="${I.xfade || 0}" style="--v:${(I.xfade || 0) / 12 * 100}%" aria-label="크로스페이드"></p></div>${tgRow('xfadeAlbum', '같은 앨범 안에서도', '끄면 이어지는 곡끼리는 겹치지 않아요', I.xfadeAlbum, !I.xfade)}</div>`,
   data: I => `<div class="card">${tgRow('warnData', '데이터로 들을 때 먼저 묻기', 'FLAC은 한 곡에 30~40MB예요', I.warnData)}${tgRow('wifiOnly', '와이파이에서만 받기', '폰에 곡을 받을 때 적용돼요', I.wifiOnly)}</div>`,
   phone: () => `<div class="card">${goRow('phoneView', '폰에 받은 음악', '', `<em class="v">${local.size}곡</em>`)}${goRow('rootView', '음악 폴더', esc(rootOf()))}${goRow('tidyView', '폰 음악 정리', '원래 폰에 있던 곡을 PC와 같은 폴더로 옮겨요')}</div>`,
@@ -910,7 +964,7 @@ async function playList(list, start = 0, shuffle){
 function playTrackIn(k, ctx, el){
   const t = tracks.get(k); if (!t) return;
   if (libFrom === 'cache' && !local.has(k) && nowKey() !== k){ toast('폰에 없는 곡이에요. PC에 연결되면 들을 수 있어요', 3500); return; }
-  let list = t.a.tracks;
+  let list = songsOf(t.a);
   if (ctx === 'list'){ const l = lib.lists.find(x => x.id === here().id); if (l) list = l.items.map(x => tracks.get(x)).filter(Boolean); }
   else if (ctx === 'rank') list = rankItems(el.closest('[data-rk]').dataset.rk, rankPer, false).map(x => x.t);
   if (nowKey() === k && lastState){ cmd('toggle'); return; }
@@ -1534,10 +1588,12 @@ const ACTS = {
   npList: () => { if (lib) listPick([nowKey()]); },
   shuffleAll: () => { if (!lib) return; playList(shuffled([...tracks.values()].filter(t => !isEx(t.k))).slice(0, 400), 0, false); },
   shuffleFolder: () => { const n = nodeAt(here().path); if (n) playList(shuffled(allAlbums(n).flatMap(a => a.tracks)).slice(0, 400), 0, false); },
-  playFolder: () => { const n = nodeAt(here().path); if (n) playList(allAlbums(n).sort((x, y) => x.k.localeCompare(y.k, 'ko')).flatMap(a => a.tracks), 0, false); },
-  playAlbum: () => { const a = albumsByKey.get(here().k); if (a) playList(a.tracks, 0, false); },
+  playFolder: () => { const n = nodeAt(here().path); if (n) playList(songsIn(n), 0, false); },
+  playAlbum: () => { const a = albumsByKey.get(here().k); if (a) playList(songsOf(a), 0, false); },
+  sortF: () => { if (lib) sortSheet(); },
+  sortT: () => { const v = here(), a = v.v === 'folder' ? nodeAt(v.path)?.loose : albumsByKey.get(v.k); if (a) sortSheet(a); },
   shuffleAlbum: () => { const a = albumsByKey.get(here().k); if (a) playList(shuffled(a.tracks), 0, false); },
-  queueAlbum: () => { const a = albumsByKey.get(here().k); if (!a) return; if (!lastState?.item) return playList(a.tracks, 0); cmd('addEnd', JSON.stringify(a.tracks.map(itemOf))); toast(`큐 끝에 ${a.tracks.length}곡을 넣었어요`); },
+  queueAlbum: () => { const a = albumsByKey.get(here().k); if (!a) return; if (!lastState?.item) return playList(songsOf(a), 0); cmd('addEnd', JSON.stringify(songsOf(a).map(itemOf))); toast(`큐 끝에 ${a.tracks.length}곡을 넣었어요`); },
   getAlbum: () => { const a = albumsByKey.get(here().k); if (a) download(a.tracks.map(t => t.k), a.t); },
   delAlbum: () => { const a = albumsByKey.get(here().k); if (a) removeLocal(a.tracks.map(t => t.k), a.t); },
   playList: () => { const l = lib.lists.find(x => x.id === here().id); if (l) playList(l.items.map(k => tracks.get(k)).filter(Boolean), 0, false); },
@@ -1603,7 +1659,7 @@ document.addEventListener('click', e => {
   const rk = t.closest('[data-rank]'); if (rk) return pickRank(+rk.dataset.rank);
   const dc = t.closest('[data-disc]'); if (dc){ here().disc = +dc.dataset.disc; render(); return; }
   const mo = t.closest('[data-more]'); if (mo) return trackMenu(mo.dataset.more, mo);
-  const pa = t.closest('[data-playalb]'); if (pa){ const a = albumsByKey.get(pa.dataset.playalb); if (a) playList(a.tracks, 0, false); return; }
+  const pa = t.closest('[data-playalb]'); if (pa){ const a = albumsByKey.get(pa.dataset.playalb); if (a) playList(songsOf(a), 0, false); return; }
   const dl = t.closest('[data-del]'); if (dl){ const a = albumsByKey.get(dl.dataset.del); if (a) removeLocal(a.tracks.map(x => x.k), a.t); return; }
   const al = t.closest('[data-album]'); if (al) return go({v: 'album', k: al.dataset.album});
   const fo = t.closest('[data-folder]'); if (fo) return go({v: 'folder', path: fo.dataset.folder.split('/')});

@@ -501,3 +501,9 @@ html{overflow-anchor:none}
 :is(#sheet,.sheet-o).pop .ps{display:flex;align-items:center;justify-content:space-between;height:50px;padding:0 6px 0 16px;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,.08)}:is(#sheet,.sheet-o).pop .it{height:45px;padding:0 16px;gap:14px;font-size:14.5px}:is(#sheet,.sheet-o).pop .it svg.i{width:20px;height:20px}
 #sheet-bg:has(+#sheet.pop){background:transparent}
 .hx{padding:9px 20px;border-top:1px solid var(--line)}.hx b{display:block;font-size:14.5px;font-weight:600}.hx span{display:block;font-size:13px;color:var(--muted);line-height:1.5}
+/* putting in order */
+.srt.on{color:var(--acc)}.sec .srt{margin:-12px -10px -12px auto;width:44px;height:44px;display:grid;place-items:center}
+.vl{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;display:flex;align-items:center}
+.sth{display:flex;align-items:center;justify-content:space-between;padding:0 20px 6px}:is(#sheet,.sheet-o) .sth h3{margin:0}.sdr{display:flex;background:var(--fill);border-radius:12px;padding:3px}.sdr button{width:50px;height:40px;border-radius:9px;display:grid;place-items:center;color:var(--dim)}.sdr .on{background:rgba(255,255,255,.13);color:var(--acc)}
+.so{display:flex;align-items:center;gap:14px;width:100%;height:46px;padding:0 20px;font-size:15px;font-weight:520;text-align:left}.so i{width:20px;height:20px;border-radius:50%;border:1.7px solid rgba(255,255,255,.34);flex:none}.so.on{color:var(--acc);font-weight:620}.so.on i{border:6px solid var(--acc)}.so small{margin-left:auto;font-size:12.5px;font-weight:500;color:var(--dim)}
+.sf1{display:flex;align-items:center;justify-content:space-between;width:calc(100% - 40px);height:52px;margin:4px 20px 0;border-top:1px solid var(--line);font-size:14.5px}
