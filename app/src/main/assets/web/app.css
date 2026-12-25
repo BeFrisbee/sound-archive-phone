@@ -463,3 +463,5 @@ html{overflow-anchor:none}
 @keyframes bars{0%{background-size:3px 50%,3px 100%,3px 68%}25%{background-size:3px 85%,3px 45%,3px 100%}50%{background-size:3px 40%,3px 80%,3px 50%}75%{background-size:3px 100%,3px 55%,3px 85%}100%{background-size:3px 60%,3px 95%,3px 40%}}
 @media (prefers-reduced-motion:reduce){.tr.now em::before,.row.now .cv::after{animation:none}}
 .pg .row.now{background:linear-gradient(90deg,transparent,rgba(255,255,255,.085) 12%,rgba(255,255,255,.085) 80%,transparent)}
+/* a page being swiped away must not make the screen scroll sideways */
+#view.sw{overflow-x:clip}

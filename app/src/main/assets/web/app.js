@@ -576,6 +576,47 @@ document.addEventListener('touchend', e => {
   if (nk < 0 || nk >= MODES.length) return;
   switchMode(MODES[nk][0], dx < 0 ? 1 : -1);
 }, {passive: true});
+// swipe an inner screen (album, folder, playlist, settings pages…) either way: one step back, as in Poweramp. The page follows the finger
+let sb = null;
+const sbMove = (x, ms = 0) => { for (const c of sb.els){ c.style.transition = ms ? `transform ${ms}ms cubic-bezier(.2,.7,.3,1),opacity ${ms}ms` : 'none'; c.style.transform = x ? `translate3d(${x}px,0,0)` : ''; c.style.opacity = x ? String(1 - Math.min(.75, Math.abs(x) / innerWidth)) : ''; } };
+const sbClear = els => { for (const c of els) c.style.transition = c.style.transform = c.style.opacity = ''; $('#view').classList.remove('sw'); };
+document.addEventListener('touchstart', e => {
+  if (sb?.done) return;
+  if (e.touches.length !== 1){ if (sb?.on){ sbClear(sb.els); } sb = null; return; }
+  sb = null;
+  if (stacks[tab].length < 2 || here().v === 'rank' || npOpen || lyOpen || moving || dnd || !$('#sheet').hidden) return;   // the ranking uses the swipe for its periods
+  if (!e.target.closest('#view') || e.target.closest('.stars.live,.car,.pgs,.grip,.tabs,input')) return;
+  const p = e.touches[0]; sb = {x: p.clientX, y: p.clientY, dx: 0, on: false, els: [], lx: p.clientX, lt: e.timeStamp, vx: 0};
+}, {passive: true});
+document.addEventListener('touchmove', e => {
+  const s = sb; if (!s || s.done) return;
+  if (pinch || dnd || e.touches.length !== 1){ if (s.on) sbClear(s.els); sb = null; return; }
+  const p = e.touches[0], dx = p.clientX - s.x, dy = p.clientY - s.y;
+  if (!s.on){
+    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * .8){ sb = null; return; }
+    if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+    s.on = true; s.x += Math.sign(dx) * 14; clearTimeout(longT); $('#view').classList.add('sw');
+    s.els = [...$('#view').children].filter(c => getComputedStyle(c).position !== 'fixed');
+  }
+  if (e.cancelable) e.preventDefault();
+  const dt = e.timeStamp - s.lt; if (dt > 0){ s.vx = s.vx * .4 + (p.clientX - s.lx) / dt * .6; s.lx = p.clientX; s.lt = e.timeStamp; }
+  s.dx = p.clientX - s.x; sbMove(s.dx);
+}, {passive: false});
+document.addEventListener('touchend', e => {
+  const s = sb; if (!s || s.done) return; if (!s.on){ sb = null; return; }
+  longFired = true;   // the finger's way was a swipe, not a tap
+  const v = e.timeStamp - s.lt > 90 ? 0 : s.vx, dir = Math.sign(s.dx), going = Math.abs(s.dx) > innerWidth * .28 && v * dir > -.2 || Math.abs(s.dx) > 24 && v * dir > .45;
+  s.done = true;
+  if (!going){ sbMove(0, 180); setTimeout(() => { sbClear(s.els); sb = null; }, 190); return; }
+  sbMove(dir * innerWidth, 130);
+  setTimeout(() => {
+    sbClear(s.els); sb = null; back();
+    const v2 = $('#view'); v2.classList.add('sw'); const els = [...v2.children].filter(c => getComputedStyle(c).position !== 'fixed');
+    const an = els.map(c => c.animate([{transform: `translateX(${-dir * 18}%)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: 200, easing: 'cubic-bezier(.2,.75,.25,1)'}));
+    Promise.allSettled(an.map(x => x.finished)).then(() => { if (!sb?.on) v2.classList.remove('sw'); });
+  }, 120);
+}, {passive: true});
+document.addEventListener('touchcancel', () => { if (sb && !sb.done){ if (sb.on) sbClear(sb.els); sb = null; } }, {passive: true});
 function switchMode(mode, dir){
   setPref('libMode', mode); here().mode = mode; render(); scrollTo(0, 0);
   const lay = document.querySelector('#view .lay, #view .empty');
