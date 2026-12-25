@@ -452,3 +452,14 @@ html{overflow-anchor:none}
 #sheet .col{display:grid;gap:8px;padding:4px 20px 12px}#sheet .col .btn{justify-content:center;min-height:46px}
 /* the number stands on the line of the title, with or without an artist below */
 .tr .nt{flex:1;min-width:0;display:flex;align-items:baseline;gap:inherit}
+/* the song that is playing: bars instead of its number (or over its cover) and a lighter row, so it shows whatever the album's colour is */
+.row.now,.tr.now{background:rgba(255,255,255,.075)}
+.tr.now em{font-size:0}
+.tr.now em::before,.row.now .cv::after{content:"";--b:linear-gradient(currentColor,currentColor);background:var(--b) 0 100%/3px 50% no-repeat,var(--b) 50% 100%/3px 100% no-repeat,var(--b) 100% 100%/3px 68% no-repeat;animation:bars 1.1s ease-in-out infinite alternate paused}
+.tr.now em::before{display:inline-block;width:14px;height:13px}
+.row.now .cv::before{content:"";position:absolute;inset:0;background:rgba(10,12,17,.58);z-index:1}
+.row.now .cv::after{position:absolute;left:50%;top:50%;width:16px;height:15px;margin:-7.5px 0 0 -8px;z-index:2;color:#fff}
+.going .tr.now em::before,.going .row.now .cv::after{animation-play-state:running}
+@keyframes bars{0%{background-size:3px 50%,3px 100%,3px 68%}25%{background-size:3px 85%,3px 45%,3px 100%}50%{background-size:3px 40%,3px 80%,3px 50%}75%{background-size:3px 100%,3px 55%,3px 85%}100%{background-size:3px 60%,3px 95%,3px 40%}}
+@media (prefers-reduced-motion:reduce){.tr.now em::before,.row.now .cv::after{animation:none}}
+.pg .row.now{background:linear-gradient(90deg,transparent,rgba(255,255,255,.085) 12%,rgba(255,255,255,.085) 80%,transparent)}

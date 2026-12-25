@@ -783,6 +783,7 @@ function paintMini(){
   const s = lastState, it = s?.item;
   $('#mini').hidden = !it;
   document.documentElement.style.setProperty('--dock', it ? '119px' : '60px');
+  $('#app').classList.toggle('going', !!s?.playing && !s.buffering);   // the bars of the playing song move
   if (!it) return;
   const a = albumsByKey.get(it.ak);
   const src = coverUrl(a || {k: it.ak, cv: it.cv});
