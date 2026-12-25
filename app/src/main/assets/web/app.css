@@ -399,7 +399,12 @@ mark{background:none;color:var(--acc)}
 .mv .mo,.mv .x{display:none}
 .grip.none{visibility:hidden}
 .grip{width:48px;height:48px;display:grid;place-items:center;flex:none;color:var(--acc);touch-action:none;margin:0 -12px 0 -6px}
-.away{opacity:.42}
+/* not on the phone, and no PC to play it from */
+.away .cv{filter:grayscale(1) brightness(.5)}
+.away b,.today.away b{color:rgba(211,218,230,.45)!important}.away span:not(.stars,.srow,.fill,.cv),.away .s,.away .m,.away em,.away small,.away .rk{color:rgba(211,218,230,.3)!important}
+.away .stars{filter:grayscale(1);opacity:.6}.away .pc{opacity:.35}
+/* only on the PC, which can be reached */
+.cl{color:var(--dim);display:inline-block;line-height:0;vertical-align:-2px;margin-right:4px}.cl svg.i{width:13px;height:13px;stroke-width:2}.tr>.cl{flex:none;margin:0}.tr>.cl svg.i{width:15px;height:15px}
 /* pinching: the page stays put, the old words fade over the new */
 .lay{touch-action:pan-y}
 .lay .it{contain:layout style}

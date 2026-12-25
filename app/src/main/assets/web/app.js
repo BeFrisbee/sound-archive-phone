@@ -44,6 +44,7 @@ const P = {
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   album: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
   nx: '<path fill="currentColor" fill-rule="evenodd" d="M12 2.8a9.2 9.2 0 1 0 0 18.4 9.2 9.2 0 0 0 0-18.4zM6.9 10.6h10.2v2.8H6.9z"/>',
+  cloud: '<path d="M7 18.5a4.3 4.3 0 0 1-.5-8.6 5.8 5.8 0 0 1 11.2 1.3 3.7 3.7 0 0 1-.4 7.3z"/>',
   star: '<path d="M11.5 2.9a.55.55 0 0 1 1 0l2.3 4.6a2 2 0 0 0 1.5 1.1l5.1.8a.55.55 0 0 1 .3.95l-3.7 3.6a2 2 0 0 0-.6 1.8l.9 5.1a.55.55 0 0 1-.8.6l-4.6-2.4a2 2 0 0 0-1.8 0l-4.6 2.4a.55.55 0 0 1-.8-.6l.9-5.1a2 2 0 0 0-.6-1.8L1.8 10.4a.55.55 0 0 1 .3-.95l5.1-.8a2 2 0 0 0 1.5-1.1z"/>',
   check: '<path d="m5 12 5 5L20 7"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
@@ -279,7 +280,9 @@ const allHere = ts => ts.length > 0 && ts.every(t => local.has(t.k));
 // a song in a list
 // out of reach of the PC, what is not on the phone is shown faintly
 const away = (...ts) => libFrom === 'cache' && !ts.some(t => local.has(t.k)) ? ' away' : '';
-const songRow = (t, {ctx = 'album', lead = '', end = null, name, mv = ''} = {}) => `<div class="row${nowKey() === t.k ? ' now' : ''}${away(t)}" role="button" ${mv} data-play="${esc(t.k)}" data-ctx="${ctx}" data-long="track">${lead}${cvHtml(t.a)}<p><b class="one">${name || esc(t.t)}</b><span class="one">${esc([t.ar, t.a.t].filter(Boolean).join(' · '))}</span></p>${end ?? rowStars(t.k) + moreBtn(t.k)}</div>`;
+// connected: a small cloud beside what is only on the PC; covers and titles stay as they are. Not connected: greyed out instead (away)
+const cloud = (...ts) => libFrom !== 'cache' && !ts.some(t => local.has(t.k)) ? `<i class="cl" role="img" aria-label="폰에 없음">${ic('cloud')}</i>` : '';
+const songRow = (t, {ctx = 'album', lead = '', end = null, name, mv = ''} = {}) => `<div class="row${nowKey() === t.k ? ' now' : ''}${away(t)}" role="button" ${mv} data-play="${esc(t.k)}" data-ctx="${ctx}" data-long="track">${lead}${cvHtml(t.a)}<p><b class="one">${name || esc(t.t)}</b><span class="one">${cloud(t)}${esc([t.ar, t.a.t].filter(Boolean).join(' · '))}</span></p>${end ?? rowStars(t.k) + moreBtn(t.k)}</div>`;
 const noLib = () => {
   if ((libLoading || !libFrom) && !lib) return '<div class="spin"></div>';
   if (!info().configured) return `<p class="empty">PC와 아직 연결되지 않았어요.<br>설정에서 PC 주소와 연결 코드를 넣어 주세요.<br><br><button class="btn p" data-act="tab:set">설정 열기</button></p>`;
@@ -308,28 +311,20 @@ function agoText(day){
   return d <= 0 ? '오늘' : d === 1 ? '어제' : d < 7 ? d + '일 전' : d < 14 ? '지난주' : Math.floor(d / 7) + '주 전';
 }
 const VIEWS = {};
-const albCard = (a, sub) => `<button class="card${away(...a.tracks)}" data-album="${esc(a.k)}"><span class="cw">${cvHtml(a)}</span><b class="one">${esc(a.l ? a.t + ' 개별곡' : a.t)}</b><span class="one">${esc(sub)}</span></button>`;
+const albCard = (a, sub) => `<button class="card${away(...a.tracks)}" data-album="${esc(a.k)}"><span class="cw">${cvHtml(a)}</span><b class="one">${esc(a.l ? a.t + ' 개별곡' : a.t)}</b><span class="one">${cloud(...a.tracks)}${esc(sub)}</span></button>`;
 VIEWS.home = () => {
   const off = libFrom === 'cache', st = libFrom === 'pc' ? ['on', '<u></u>PC 연결됨'] : off ? ['off', ic('off') + '오프라인'] : libLoading || !libFrom ? ['', '연결하는 중…'] : ['off', ic('off') + '연결 안 됨'];
   let h = `<div class="hd1"><img src="web/icon.png" alt=""><h1><b>Sound</b> Archive</h1><button class="st ${st[0]}" data-act="${libFrom === 'pc' || !info().configured ? 'tab:set' : 'reload'}">${st[1]}</button></div>`;
   if (!lib) return h + noLib();
   today = lib.today && tracks.get(lib.today) || null;
   if (off) h += `<p class="note">${local.size ? `폰에 있는 ${local.size}곡을 들을 수 있어요.` : '폰에 받아 둔 곡이 없어요. PC에 연결되면 앨범을 폰에 받을 수 있어요.'}</p>`;
-  if (today && (!off || local.has(today.k))){ const v = rating(today.k), done = v > 0 || isEx(today.k);
-    h += `<div class="today${done ? ' done' : ''}" role="button" data-play="${esc(today.k)}" data-ctx="album" data-long="track">${cvHtml(today.a)}<div class="tx"><small>오늘의 곡${done ? ' · 평가 완료' : ''}</small><b class="one">${esc(today.t)}</b><span class="s one">${esc([today.ar, today.a.t].filter(Boolean).join(' · '))}</span>${isEx(today.k) ? '' : starHtml(v, 's-day', 't:' + today.k)}</div><span class="pc" id="today-pp">${icf(todayOn() ? 'pause' : 'play')}</span></div>`; }
-  if (off){
-    const here4 = lib.albums.filter(a => a.tracks.some(t => local.has(t.k))), rec = new Map(recentAlbums(400).map(([a], n) => [a, n]));
-    here4.sort((x, y) => (rec.get(x) ?? 1e9) - (rec.get(y) ?? 1e9));
-    if (here4.length) h += `<div class="sec"><b>폰에 있는 앨범</b><button class="lk" data-act="phoneAlbums">${here4.length}장</button></div><div class="car">${here4.slice(0, 20).map(a => albCard(a, a.ar || '')).join('')}</div>`;
-    const ls2 = lib.lists.map(l => [l, l.items.filter(k => local.has(k)).length]).filter(x => x[1]).slice(0, 3);
-    if (ls2.length) h += `<div class="sec"><b>재생목록</b><button class="lk" data-act="tab:lists">모두 보기</button></div><div class="rows sm">${ls2.map(([l, n]) => `<button class="row" data-list="${esc(l.id)}">${cvHtml(l.items.map(k => tracks.get(k)).find(Boolean)?.a)}<p><b class="one">${esc(l.name)}</b><span>${n === l.items.length ? `${n}곡 모두 폰에 있어요` : `${l.items.length}곡 중 ${n}곡이 폰에 있어요`}</span></p></button>`).join('')}</div>`;
-  } else {
-    const rec = recentAlbums(20);
-    if (rec.length) h += `<div class="sec"><b>최근 들은 앨범</b></div><div class="car">${rec.map(([a, d]) => albCard(a, a.ar || agoText(d))).join('')}</div>`;
-  }
+  if (today){ const v = rating(today.k), done = v > 0 || isEx(today.k);
+    h += `<div class="today${done ? ' done' : ''}${away(today)}" role="button" data-play="${esc(today.k)}" data-ctx="album" data-long="track">${cvHtml(today.a)}<div class="tx"><small>오늘의 곡${done ? ' · 평가 완료' : ''}</small><b class="one">${esc(today.t)}</b><span class="s one">${esc([today.ar, today.a.t].filter(Boolean).join(' · '))}</span>${isEx(today.k) ? '' : starHtml(v, 's-day', 't:' + today.k)}</div><span class="pc" id="today-pp">${icf(todayOn() ? 'pause' : 'play')}</span></div>`; }
+  const rec = recentAlbums(20);
+  if (rec.length) h += `<div class="sec"><b>최근 들은 앨범</b></div><div class="car">${rec.map(([a, d]) => albCard(a, a.ar || agoText(d))).join('')}</div>`;
   // a tap picks the ranking; a swipe goes through its periods
   const kind = RANKS[homeRank][0];
-  h += rankTabs(homeRank) + `<div class="pad">${perRow(kind)}</div><div class="pgs" id="pgs">${(byPer(kind) ? PERS.map(p => p[0]) : [rankPer]).map(per => `<div class="pg">${rankRows(kind, rankItems(kind, per, off).slice(0, 10), off, false, per)}</div>`).join('')}</div>`;
+  h += rankTabs(homeRank) + `<div class="pad">${perRow(kind)}</div><div class="pgs" id="pgs">${(byPer(kind) ? PERS.map(p => p[0]) : [rankPer]).map(per => `<div class="pg">${rankRows(kind, rankItems(kind, per, false).slice(0, 10), false, false, per)}</div>`).join('')}</div>`;
   return h;
 };
 const todayOn = () => !!today && nowKey() === today.k && !!(lastState.playing || lastState.buffering);
@@ -356,14 +351,14 @@ const perRow = kind => `<div class="per">${byPer(kind) ? PERS.map(([p, l]) => `<
 function rankRows(kind, list, onlyHere, whole, per = rankPer){
   if (!list.length) return `<p class="empty">${onlyHere ? '폰에 있는 것 중에는 아직 없어요.' : kind === 'rated' ? '별점을 매긴 곡이 아직 없어요.' : kind === 'arated' ? '별점을 매긴 앨범이 아직 없어요.' : per === 'all' ? '들은 기록이 아직 없어요.' : per === 'day' ? '오늘은 들은 곡이 아직 없어요.' : `${PERS.find(p => p[0] === per)[1]}에는 들은 곡이 아직 없어요.`}</p>`;
   return `<div class="rows sm" data-rk="${kind}"${canEdit() && !byPer(kind) ? ` data-dnd="${kind}"` : ''}>${list.map((x, n) => { const gr = byPer(kind) ? '' : list.some((y, m) => m !== n && y.v === x.v) ? grip : '<span class="grip none"></span>', mv = byPer(kind) ? '' : `data-mv="${esc(x.t ? x.t.k : x.a.k)}" data-g="${x.v}"`, lead = `<i class="rk${n < 3 ? ' f' : ''}">${n + 1}</i>`, end = x.v ? `<span class="rs">${starHtml(x.v, 's-sm')}</span>` : `<em class="cnt">${x.n}회</em>`;
-    return x.t ? songRow(x.t, {ctx: 'rank', lead, end: end + gr, mv}) : `<button class="row${away(...x.a.tracks)}" data-album="${esc(x.a.k)}" ${mv}>${lead}${cvHtml(x.a)}<p><b class="one">${esc(x.a.l ? x.a.t + ' 개별곡' : x.a.t)}</b><span class="one">${esc(x.a.ar || '')}</span></p>${end}${gr}</button>`; }).join('')}</div>`
+    return x.t ? songRow(x.t, {ctx: 'rank', lead, end: end + gr, mv}) : `<button class="row${away(...x.a.tracks)}" data-album="${esc(x.a.k)}" ${mv}>${lead}${cvHtml(x.a)}<p><b class="one">${esc(x.a.l ? x.a.t + ' 개별곡' : x.a.t)}</b><span class="one">${cloud(...x.a.tracks)}${esc(x.a.ar || '')}</span></p>${end}${gr}</button>`; }).join('')}</div>`
     + (whole ? '' : `<button class="all" data-act="rank">전체 순위 보기${ic('right')}</button>`);
 }
 VIEWS.rank = v => {
   const n = v.n || 0, kind = RANKS[n][0];
   const h = backLink('홈') + headBig('순위') + rankTabs(n); if (!lib) return h + noLib();
   const off = libFrom === 'cache';
-  return h + `<div class="pad" id="rkb">${perRow(kind)}${rankRows(kind, rankItems(kind, rankPer, off), off, true)}</div>`;
+  return h + `<div class="pad" id="rkb">${perRow(kind)}${rankRows(kind, rankItems(kind, rankPer, false), false, true)}</div>`;
 };
 // the periods on the home screen: the name above follows the finger
 let pgTouch = 0, carX = 0;
@@ -409,7 +404,7 @@ const metaText = (nt, dur) => `${nt}곡${dur ? ' · ' + fmt(dur) : ''}`;
 function albumItem(a){
   const dur = a.tracks.reduce((x, t) => x + (t.dur || 0), 0), n = a.tracks.filter(t => local.has(t.k)).length;
   return {key: 'a:' + a.k, attr: `data-album="${esc(a.k)}"`, a, t: a.l ? a.t + ' 개별곡' : a.t, s: [a.ar || (a.path.length > 1 ? a.path[a.path.length - 2] : ''), n && n < a.tracks.length ? n + '곡 폰에 있음' : ''].filter(Boolean).join(' · '),
-    m: metaText(a.tracks.length, dur), phone: n === a.tracks.length, cls: away(...a.tracks)};
+    m: metaText(a.tracks.length, dur), cl: cloud(...a.tracks), cls: away(...a.tracks)};
 }
 // a folder's contents: sub-folders and the albums right in it (a folder holding just one album opens that album)
 function nodeItems(n, withOwn){
@@ -418,7 +413,7 @@ function nodeItems(n, withOwn){
   return kids.map(c => { const {as, nt, dur} = folderInfo(c), single = !c.kids.size && c.albums.length === 1 && !c.loose;
     if (single) return {...albumItem(c.albums[0]), t: c.name, key: 'a:' + c.albums[0].k};
     return {key: 'f:' + c.path.join('/'), attr: `data-folder="${esc(c.path.join('/'))}"`, a: nodeCover(c), t: c.name, s: folderSub(as),
-      m: metaText(nt, dur), dir: true, phone: as.every(a => allHere(a.tracks)), cls: away(...as.flatMap(a => a.tracks))}; });
+      m: metaText(nt, dur), dir: true, cl: cloud(...as.flatMap(a => a.tracks)), cls: away(...as.flatMap(a => a.tracks))}; });
 }
 function folderSub(as){
   const al = as.filter(a => !a.l), on = al.filter(a => a.tracks.some(t => local.has(t.k))).length, all = al.length && as.every(a => allHere(a.tracks));
@@ -426,7 +421,7 @@ function folderSub(as){
 }
 function layHtml(items, mode){
   const lv = levelOf(mode);
-  return `<div class="lay l${lv}" data-lay="${mode}">${items.map(x => `<button class="it${x.cls || ''}" data-key="${esc(x.key)}" ${x.attr}>${cvHtml(x.a)}<b class="t one">${esc(x.t)}</b><span class="s one">${esc(x.s)}</span><small class="m">${x.m}</small><span class="k">${x.phone ? have : ''}${x.dir ? `<i class="ch">${ic('right')}</i>` : ''}</span></button>`).join('')}</div>`;
+  return `<div class="lay l${lv}" data-lay="${mode}">${items.map(x => `<button class="it${x.cls || ''}" data-key="${esc(x.key)}" ${x.attr}>${cvHtml(x.a)}<b class="t one">${esc(x.t)}</b><span class="s one">${x.cl}${esc(x.s)}</span><small class="m">${x.m}</small><span class="k">${x.dir ? `<i class="ch">${ic('right')}</i>` : ''}</span></button>`).join('')}</div>`;
 }
 VIEWS.folder = v => {
   const n = lib && nodeAt(v.path);
@@ -487,7 +482,6 @@ function pzStart(lv, dir){
   else cvs.forEach((cv, n) => { if ((seen(a[n]) || seen(b[n])) && b[n].width) set.push({cv, a: a[n], b: b[n], tx: [...items[n].children].slice(1)}); });
   view.append(ghost);
   pz = {mix, old, A: a[anchor], B: b[anchor], lay, was, lv, dir, y0, set, ghost, sibs: sibs.map((x, n) => ({x, dy: sa[n].top - sb[n].top})), mode: pinch.mode, p: 0};
-  if (mix) for (const o of [...set, ...old]) o.f = o.el.classList.contains('away');
   if (mix) view.insertBefore(ghost, lay);   // the new one comes in over the old one
   for (const o of mix ? [...set, ...old] : []){ o.el.style.transformOrigin = '0 0'; o.el.style.willChange = 'transform,opacity'; }
   if (!mix) for (const o of set){ o.cv.style.transformOrigin = '0 0'; o.cv.style.willChange = 'transform'; }
@@ -497,8 +491,8 @@ function pzPaint(p){
   if (z.mix){
     const w = z.A.width + (z.B.width - z.A.width) * p, ax = z.A.left * q + z.B.left * p, ay = z.A.top * q + z.B.top * p, sn = w / z.B.width, so = w / z.A.width;
     const k = Math.max(0, Math.min(1, (p - .25) / .35)), on = k * k * (3 - 2 * k), oo = 1 - on;   // one arrangement at a time for most of the way
-    for (const o of z.set){ o.el.style.transform = `translate3d(${ax + o.x * sn - o.l}px,${ay + o.y * sn - o.t}px,0) scale(${sn})`; o.el.style.opacity = o.f ? String(on * .42) : on; }
-    for (const o of z.old){ o.el.style.transform = `translate3d(${ax + o.x * so - o.l}px,${ay + o.y * so - o.t}px,0) scale(${so})`; o.el.style.opacity = o.f ? String(oo * .42) : oo; }
+    for (const o of z.set){ o.el.style.transform = `translate3d(${ax + o.x * sn - o.l}px,${ay + o.y * sn - o.t}px,0) scale(${sn})`; o.el.style.opacity = on; }
+    for (const o of z.old){ o.el.style.transform = `translate3d(${ax + o.x * so - o.l}px,${ay + o.y * so - o.t}px,0) scale(${so})`; o.el.style.opacity = oo; }
   } else for (const {cv, a, b, tx} of z.set){
     cv.style.transform = `translate3d(${(a.left - b.left) * q}px,${(a.top - b.top) * q}px,0) scale(${(b.width + (a.width - b.width) * q) / b.width})`;
     const o = String(Math.max(0, (p - .2) / .5)); for (const t of tx) t.style.opacity = o;
@@ -602,8 +596,7 @@ async function needTags(k){
 }
 function trackList(a, disc){
   const list = disc == null ? a.tracks : a.tracks.filter(t => (t.disc || 1) === disc);
-  const some = !allHere(a.tracks);   // the whole album on the phone is said once, above
-  return `<div class="tracks">${list.map((t, i) => `<div class="tr${nowKey() === t.k ? ' now' : ''}${away(t)}" role="button" data-play="${esc(t.k)}" data-ctx="album" data-long="track"><div class="nt"><em>${t.no || i + 1}</em><p><b class="one">${esc(t.t)}</b><span class="one">${some && local.has(t.k) ? have : ''}${esc([t.dur ? fmt(t.dur) : '', t.ar && t.ar !== a.ar ? t.ar : ''].filter(Boolean).join(' · '))}</span></p></div>${rowStars(t.k)}${moreBtn(t.k)}</div>`).join('')}</div>`;
+  return `<div class="tracks">${list.map((t, i) => `<div class="tr${nowKey() === t.k ? ' now' : ''}${away(t)}" role="button" data-play="${esc(t.k)}" data-ctx="album" data-long="track"><div class="nt"><em>${t.no || i + 1}</em><p><b class="one">${esc(t.t)}</b><span class="one">${esc([t.dur ? fmt(t.dur) : '', t.ar && t.ar !== a.ar ? t.ar : ''].filter(Boolean).join(' · '))}</span></p></div>${cloud(t)}${rowStars(t.k)}${moreBtn(t.k)}</div>`).join('')}</div>`;
 }
 VIEWS.album = v => {
   const a = lib && albumsByKey.get(v.k);
@@ -629,7 +622,7 @@ function searchHtml(q){
   const as = lib.albums.filter(a => norm(a.k).includes(n) || norm(a.t).includes(n) || norm(a.ar).includes(n)).slice(0, 30);
   const ts = []; for (const t of tracks.values()){ if (norm(t.t).includes(n) || norm(t.ar).includes(n)) ts.push(t); if (ts.length >= 60) break; }
   if (!as.length && !ts.length) return `<p class="empty">「${esc(q)}」에 맞는 게 없어요.</p>`;
-  return (as.length ? `<div class="sec"><b>앨범</b><small>${as.length}${as.length >= 30 ? '장 넘게' : '장'}</small></div><div class="rows">${as.map(a => `<div class="row${away(...a.tracks)}" role="button" data-album="${esc(a.k)}">${cvHtml(a)}<p><b class="one">${markQ(a.l ? a.t + ' 개별곡' : a.t, q)}</b><span class="one">${esc([a.ar, a.tracks.length + '곡'].filter(Boolean).join(' · '))}</span></p><button class="mo pl" data-playalb="${esc(a.k)}" aria-label="재생">${icf('play')}</button></div>`).join('')}</div>` : '')
+  return (as.length ? `<div class="sec"><b>앨범</b><small>${as.length}${as.length >= 30 ? '장 넘게' : '장'}</small></div><div class="rows">${as.map(a => `<div class="row${away(...a.tracks)}" role="button" data-album="${esc(a.k)}">${cvHtml(a)}<p><b class="one">${markQ(a.l ? a.t + ' 개별곡' : a.t, q)}</b><span class="one">${cloud(...a.tracks)}${esc([a.ar, a.tracks.length + '곡'].filter(Boolean).join(' · '))}</span></p><button class="mo pl" data-playalb="${esc(a.k)}" aria-label="재생">${icf('play')}</button></div>`).join('')}</div>` : '')
     + (ts.length ? `<div class="sec"><b>곡</b><small>${ts.length}${ts.length >= 60 ? '곡 넘게' : '곡'}</small></div><div class="rows">${ts.map(t => songRow(t, {name: markQ(t.t, q)})).join('')}</div>` : '');
 }
 function openFind(q){ if (tab !== 'find') goTab('find'); stacks.find.length = 1; stacks.find[0].q = q; render(); scrollTo(0, 0); }
@@ -750,6 +743,10 @@ async function okToStream(list){
   });
 }
 async function playList(list, start = 0, shuffle){
+  if (libFrom === 'cache'){   // only what is on the phone can play
+    const at = list.findIndex((t, n) => n >= start && local.has(t.k)), k = list[at]?.k; list = list.filter(t => local.has(t.k)); start = Math.max(0, list.findIndex(t => t.k === k));
+    if (!list.length){ toast('폰에 받은 곡이 없어요. PC에 연결되면 들을 수 있어요', 3500); return; }
+  }
   if (!list.length) return;
   if (!(await okToStream(list.slice(start, start + 3)))) return;
   if (!SA){ toast('폰 앱 안에서만 재생돼요'); return; }
@@ -758,9 +755,10 @@ async function playList(list, start = 0, shuffle){
 }
 function playTrackIn(k, ctx, el){
   const t = tracks.get(k); if (!t) return;
+  if (libFrom === 'cache' && !local.has(k) && nowKey() !== k){ toast('폰에 없는 곡이에요. PC에 연결되면 들을 수 있어요', 3500); return; }
   let list = t.a.tracks;
   if (ctx === 'list'){ const l = lib.lists.find(x => x.id === here().id); if (l) list = l.items.map(x => tracks.get(x)).filter(Boolean); }
-  else if (ctx === 'rank') list = rankItems(el.closest('[data-rk]').dataset.rk, rankPer, libFrom === 'cache').map(x => x.t);
+  else if (ctx === 'rank') list = rankItems(el.closest('[data-rk]').dataset.rk, rankPer, false).map(x => x.t);
   if (nowKey() === k && lastState){ cmd('toggle'); return; }
   playList(list, Math.max(0, list.indexOf(t)));   // shuffle stays as it was: the song tapped comes first, the rest is mixed
 }
@@ -1559,7 +1557,19 @@ function paintAmbient(){
 }
 
 /* ---------- start ---------- */
-window.SA_resume = () => { render(); if (lib && Date.now() - (lib.loadedAt || 0) > 10 * 60 * 1000) loadLibrary(true); loadLocal().then(() => render()); };
+/* is the PC still there? asked now and then while the app is on the screen, so the greying comes and goes by itself */
+let beating = false;
+const calm = () => !fingers && !dnd && !pz && $('#sheet').hidden && !(document.activeElement?.tagName === 'INPUT' && document.activeElement.id !== 'q');
+async function beat(){
+  if (beating || document.hidden || !SA || !lib || libLoading || !libFrom || !info().configured) return; beating = true;
+  let ok = false; for (let k = 0; k < 2 && !ok; k++){ if (k) await new Promise(r => setTimeout(r, 3000)); try{ await run('hello'); ok = true; }catch{} }
+  while (!calm()) await new Promise(r => setTimeout(r, 300));
+  beating = false;
+  if (ok && libFrom !== 'pc') loadLibrary(true);
+  else if (!ok && libFrom === 'pc'){ libFrom = 'cache'; libWhy = 'PC에 연결할 수 없어요.'; const y = scrollY; render(); scrollTo(0, y); }
+}
+setInterval(beat, 25000);
+window.SA_resume = () => { render(); beat(); if (lib && Date.now() - (lib.loadedAt || 0) > 10 * 60 * 1000) loadLibrary(true); loadLocal().then(() => render()); };
 (async () => {
   try{ const s = SA ? JSON.parse(SA.state()) : null; if (s) SA_state(s); }catch{}
   paintAmbient();
