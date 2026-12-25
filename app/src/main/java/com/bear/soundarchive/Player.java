@@ -86,6 +86,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 
 	@Override public IBinder onBind(Intent i) { return null; }
 
+	@android.annotation.SuppressLint("UnspecifiedImmutableFlag")   // the button's press is filled in by Android, so it stays open; named only from Android 12 on
 	@Override public void onCreate() {
 		super.onCreate();
 		self = this;
