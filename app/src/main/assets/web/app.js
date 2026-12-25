@@ -282,7 +282,7 @@ function agoText(day){
   return d <= 0 ? '오늘' : d === 1 ? '어제' : d < 7 ? d + '일 전' : d < 14 ? '지난주' : Math.floor(d / 7) + '주 전';
 }
 const VIEWS = {};
-const albCard = (a, sub) => `<button class="card${away(...a.tracks)}" data-album="${esc(a.k)}"><span class="cw">${cvHtml(a)}${allHere(a.tracks) ? have : ''}</span><b class="one">${esc(a.l ? a.t + ' 개별곡' : a.t)}</b><span class="one">${esc(sub)}</span></button>`;
+const albCard = (a, sub) => `<button class="card${away(...a.tracks)}" data-album="${esc(a.k)}"><span class="cw">${cvHtml(a)}</span><b class="one">${esc(a.l ? a.t + ' 개별곡' : a.t)}</b><span class="one">${esc(sub)}</span></button>`;
 VIEWS.home = () => {
   const off = libFrom === 'cache', st = libFrom === 'pc' ? ['on', '<u></u>PC 연결됨'] : off ? ['off', ic('off') + '오프라인'] : libLoading || !libFrom ? ['', '연결하는 중…'] : ['off', ic('off') + '연결 안 됨'];
   let h = `<div class="hd1"><img src="web/icon.png" alt=""><h1><b>Sound</b> Archive</h1><button class="st ${st[0]}" data-act="${libFrom === 'pc' || !info().configured ? 'tab:set' : 'reload'}">${st[1]}</button></div>`;
