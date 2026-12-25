@@ -43,6 +43,7 @@ const P = {
   lyrics: '<path d="M4 6h16M4 10h16M4 14h10M4 18h7"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   album: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+  nx: '<path fill="currentColor" fill-rule="evenodd" d="M12 2.8a9.2 9.2 0 1 0 0 18.4 9.2 9.2 0 0 0 0-18.4zM6.9 10.6h10.2v2.8H6.9z"/>',
   star: '<path d="M11.5 2.9a.55.55 0 0 1 1 0l2.3 4.6a2 2 0 0 0 1.5 1.1l5.1.8a.55.55 0 0 1 .3.95l-3.7 3.6a2 2 0 0 0-.6 1.8l.9 5.1a.55.55 0 0 1-.8.6l-4.6-2.4a2 2 0 0 0-1.8 0l-4.6 2.4a.55.55 0 0 1-.8-.6l.9-5.1a2 2 0 0 0-.6-1.8L1.8 10.4a.55.55 0 0 1 .3-.95l5.1-.8a2 2 0 0 0 1.5-1.1z"/>',
   check: '<path d="m5 12 5 5L20 7"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
@@ -128,6 +129,7 @@ function applyOp(o){
   if (o.t === 'listMove'){ const l = L(o.id); if (l) putNextTo(l.items, o.k, o.ref, o.after); return; }
   if (o.t === 'listCut'){ const l = L(o.id), n = l ? l.items.indexOf(o.k) : -1; if (n >= 0) l.items.splice(n, 1); return; }
   if (o.t === 'listName'){ const l = L(o.id); if (l) l.name = o.name; return; }
+  if (o.t === 'ex'){ o.v ? exSet.add(o.k) : exSet.delete(o.k); return; }
   if (o.t === 'rate'){ const bag = o.a ? lib.ra : lib.rt; if (o.v) bag[o.k] = o.v; else delete bag[o.k]; }
   else if (o.t === 'play'){ const d = lib.days[o.day] ||= {}; d[o.k] = (d[o.k] || 0) + (o.n || 1); lib.total[o.k] = (lib.total[o.k] || 0) + (o.n || 1); }
   else if (o.t === 'listAdd'){ const l = lib.lists.find(x => x.id === o.id); if (l) for (const k of o.keys) if (!l.items.includes(k)) l.items.push(k); }
@@ -174,23 +176,47 @@ function rate(k, v, album){ op({t: 'rate', k, v, a: album ? 1 : 0}); }
 const starRow = () => `<span class="srow">${ic('star').repeat(5)}</span>`;
 const starW = v => { const full = Math.floor(v), half = v - full; return `calc(var(--sz) * ${full + half} + var(--sz) * .16 * ${full})`; };
 const starHtml = (v, cls, key) => `<span class="stars ${cls || ''}${key ? ' live' : ''}"${key ? ` data-rate="${esc(key)}"` : ''}>${starRow()}<span class="fill" style="width:${starW(v)}">${starRow()}</span></span>`;
-// tap a star: whole or half (left side); tapping the same value again clears it
-document.addEventListener('click', e => {
-  const s = e.target.closest('.stars.live'); if (!s) return;
-  e.stopPropagation(); e.preventDefault();
-  const [kind, k] = [s.dataset.rate[0], s.dataset.rate.slice(2)];
-  const row = s.querySelector(".srow").getBoundingClientRect();
-  const step = row.width / (5 + 4 * .16), x = e.clientX - row.left, n = Math.floor(x / (step * 1.16)), inStar = Math.min(1, (x - n * step * 1.16) / step);
-  let v = Math.min(5, Math.max(.5, n + (inStar <= .5 ? .5 : 1)));
-  const cur = kind === 'a' ? albumRating(k) : rating(k);
-  if (v === cur) v = 0;
-  rate(k, v, kind === 'a');
+// how many stars the finger is on: whole or half (left side of a star)
+function starAt(s, x){
+  const row = s.querySelector('.srow').getBoundingClientRect(), one = row.width / (5 + 4 * .16), at = x - row.left, n = Math.floor(at / (one * 1.16)), inStar = Math.min(1, (at - n * one * 1.16) / one);
+  return Math.min(5, Math.max(.5, n + (inStar <= .5 ? .5 : 1)));
+}
+function setStars(s, v, tap){
+  const [kind, k] = [s.dataset.rate[0], s.dataset.rate.slice(2)], cur = kind === 'a' ? albumRating(k) : rating(k);
+  if (tap && v === cur) v = 0;   // tapping the same value again clears it
+  if (v !== cur) rate(k, v, kind === 'a');
   s.querySelector('.fill').style.width = starW(v);
   const say = s.parentElement.querySelector('.pts'); if (say) say.textContent = v ? v + '점' : '별점 없음';
   document.querySelectorAll('[data-st]').forEach(x => { if (x.dataset.st === k) x.innerHTML = v ? starHtml(v, 's-sm') : ''; });
   if (kind === 't') document.querySelectorAll('#view .stars.live,#np .stars.live').forEach(x => { if (x.dataset.rate === 't:' + k) x.querySelector('.fill').style.width = starW(v); });
   if (kind === 't' && here().v === 'home') setTimeout(render, 300);
+}
+document.addEventListener('click', e => {
+  const s = e.target.closest('.stars.live'); if (!s) return;
+  e.stopPropagation(); e.preventDefault(); setStars(s, starAt(s, e.clientX), true);
 }, true);
+// sliding over the stars: they follow the finger and count when it leaves; past the left end is no stars. The number stands above the finger
+let slide = null;
+document.addEventListener('pointerdown', e => { const s = e.isPrimary && e.target.closest('.stars.live'); slide = s ? {s, x: e.clientX, y: e.clientY, on: false, v: -1} : null; });
+document.addEventListener('pointermove', e => {
+  const d = slide; if (!d || !e.isPrimary) return;
+  if (!d.on){ const dx = Math.abs(e.clientX - d.x), dy = Math.abs(e.clientY - d.y); if (dy > 12 && dy > dx){ slide = null; return; } if (dx < 6) return; d.on = true; clearTimeout(longT); d.s.setPointerCapture(e.pointerId); $('#rv').hidden = false; }
+  const row = d.s.querySelector('.srow').getBoundingClientRect(), v = e.clientX < row.left - 3 ? 0 : starAt(d.s, e.clientX); if (v === d.v) return;
+  if (d.v >= 0) navigator.vibrate?.(4); d.v = v; d.s.querySelector('.fill').style.width = starW(v);
+  const b = $('#rv'); b.textContent = v ? v + '점' : '없음'; b.style.left = Math.max(36, Math.min(innerWidth - 36, row.left + row.width * v / 5)) + 'px'; b.style.top = row.top - 14 + 'px';
+});
+['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => {
+  const d = slide; slide = null; if (!d?.on) return; $('#rv').hidden = true;
+  if (t === 'pointerup'){ longFired = true; setStars(d.s, d.v); }
+  else { const k = d.s.dataset.rate.slice(2); d.s.querySelector('.fill').style.width = starW(d.s.dataset.rate[0] === 'a' ? albumRating(k) : rating(k)); }
+}));
+// a song that gets no stars (intros, instrumentals, dramas…): 평점 제외 on the PC. Its stars are kept for when this is taken back
+const exRow = k => `${isEx(k) ? '<span class="exn">별점 매기지 않음</span>' : starHtml(rating(k), 's-card', 't:' + k)}<button class="nx${isEx(k) ? ' on' : ''}" data-nx aria-pressed="${isEx(k)}" aria-label="별점 매기지 않기">${ic('nx')}</button>`;
+function toggleEx(k){
+  if (!(lib?.ver >= 4)){ toast('PC 앱을 1.39.1로 업데이트하고 연결하면 쓸 수 있어요', 4000); return; }
+  const on = !isEx(k); op({t: 'ex', k, v: on ? 1 : 0}); toast(on ? '별점을 매기지 않는 곡으로 정했어요' : '다시 별점을 매길 수 있어요');
+  const y = scrollY; render(); scrollTo(0, y); npDrawn = ''; if (lastState?.item) paintNp();
+}
 
 // the small stars of a song in a list: only there once it is rated (rating happens in the song menu)
 const rowStars = k => `<span class="rs" data-st="${esc(k)}">${rating(k) && !isEx(k) ? starHtml(rating(k), 's-sm') : ''}</span>`;
@@ -289,8 +315,8 @@ VIEWS.home = () => {
   if (!lib) return h + noLib();
   today = lib.today && tracks.get(lib.today) || null;
   if (off) h += `<p class="note">${local.size ? `폰에 있는 ${local.size}곡을 들을 수 있어요.` : '폰에 받아 둔 곡이 없어요. PC에 연결되면 앨범을 폰에 받을 수 있어요.'}</p>`;
-  if (today && (!off || local.has(today.k))){ const v = rating(today.k), done = v > 0;
-    h += `<div class="today${done ? ' done' : ''}" role="button" data-play="${esc(today.k)}" data-ctx="album" data-long="track">${cvHtml(today.a)}<div class="tx"><small>오늘의 곡${done ? ' · 평가 완료' : ''}</small><b class="one">${esc(today.t)}</b><span class="s one">${esc([today.ar, today.a.t].filter(Boolean).join(' · '))}</span>${starHtml(v, 's-day', 't:' + today.k)}</div><span class="pc" id="today-pp">${icf(todayOn() ? 'pause' : 'play')}</span></div>`; }
+  if (today && (!off || local.has(today.k))){ const v = rating(today.k), done = v > 0 || isEx(today.k);
+    h += `<div class="today${done ? ' done' : ''}" role="button" data-play="${esc(today.k)}" data-ctx="album" data-long="track">${cvHtml(today.a)}<div class="tx"><small>오늘의 곡${done ? ' · 평가 완료' : ''}</small><b class="one">${esc(today.t)}</b><span class="s one">${esc([today.ar, today.a.t].filter(Boolean).join(' · '))}</span>${isEx(today.k) ? '' : starHtml(v, 's-day', 't:' + today.k)}</div><span class="pc" id="today-pp">${icf(todayOn() ? 'pause' : 'play')}</span></div>`; }
   if (off){
     const here4 = lib.albums.filter(a => a.tracks.some(t => local.has(t.k))), rec = new Map(recentAlbums(400).map(([a], n) => [a, n]));
     here4.sort((x, y) => (rec.get(x) ?? 1e9) - (rec.get(y) ?? 1e9));
@@ -583,7 +609,7 @@ VIEWS.album = v => {
   const a = lib && albumsByKey.get(v.k);
   if (!a) return backLink('뒤로') + noLib();
   const n = a.tracks.filter(t => local.has(t.k)).length;
-  const rated = a.tracks.map(t => rating(t.k)).filter(Boolean), avg = rated.length ? rated.reduce((s, x) => s + x, 0) / rated.length : 0;
+  const rated = a.tracks.map(t => isEx(t.k) ? 0 : rating(t.k)).filter(Boolean), avg = rated.length ? rated.reduce((s, x) => s + x, 0) / rated.length : 0;
   const upName = a.path.length > 1 ? a.path[a.path.length - 2] : '보관함';
   const discs = [...new Set(a.tracks.map(t => t.disc || 1))].sort((x, y) => x - y);
   if (!discs.includes(v.disc)) v.disc = a.tracks.find(t => t.k === nowKey())?.disc || discs[0];
@@ -902,11 +928,11 @@ $('#mini').addEventListener('pointerup', e => { const y = miniY; miniY = null; i
 $('#mini').addEventListener('pointercancel', () => { miniY = null; });
 // the menu of the song that is playing
 function npMenu(){
-  const it = lastState?.item; if (!it) return; const k = it.k, v = rating(k), b = (m, i, l) => `<button data-s="${m}">${ic(i)}<span>${l}</span></button>`;
-  openSheet(`<div class="ch">${cvHtml(playAlbumOf(it))}<div><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' · '))}</span><small class="one">${esc([lastState.dur ? fmt(lastState.dur / 1000) : '', quality(it)].filter(Boolean).join(' · '))}</small>${isEx(k) || !lib ? '' : starHtml(v, 's-card', 't:' + k)}</div></div>
+  const it = lastState?.item; if (!it) return; const k = it.k, b = (m, i, l) => `<button data-s="${m}">${ic(i)}<span>${l}</span></button>`;
+  openSheet(`<div class="ch">${cvHtml(playAlbumOf(it))}<div><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' · '))}</span><small class="one">${esc([lastState.dur ? fmt(lastState.dur / 1000) : '', quality(it)].filter(Boolean).join(' · '))}</small>${lib ? `<div class="rx">${exRow(k)}</div>` : ''}</div></div>
     <div class="g">${b('list', 'plus', '재생목록에 넣기')}${local.has(k) ? b('del', 'trash', '폰에서 지우기') : b('get', 'save', '폰에 받기')}${b('info', 'info', '곡 정보')}${b('lyrics', 'mic', '가사')}${b('artist', 'man', '아티스트')}${b('album', 'album', '앨범')}${b('folder', 'folder', '폴더')}${b('find', 'search', '가사 찾기')}</div>`, 'card');
   $('#app').classList.add('card-open');
-  $('#sheet').onclick = e => { const x = e.target.closest('[data-s]'); if (!x) return; closeSheet(); const m = x.dataset.s; if (m === 'lyrics') openLy(); else if (m === 'find') lyrSearchSheet(); else trackDo(m, k, it); };
+  $('#sheet').onclick = e => { if (e.target.closest('[data-nx]')){ toggleEx(k); $('#sheet .rx').innerHTML = exRow(k); return; } const x = e.target.closest('[data-s]'); if (!x) return; closeSheet(); const m = x.dataset.s; if (m === 'lyrics') openLy(); else if (m === 'find') lyrSearchSheet(); else trackDo(m, k, it); };
 }
 function infoSheet(k){
   const t = tracks.get(k), it = lastState?.item?.k === k ? lastState.item : t && itemOf(t);
@@ -1320,7 +1346,7 @@ document.addEventListener('click', e => {
 let longT = 0, longFired = false, longStart = null;
 document.addEventListener('pointerdown', e => {
   longFired = false;   // a long press may end without a click: the next tap must count
-  if (e.target.closest('.grip,.mo,.x')) return;
+  if (e.target.closest('.grip,.mo,.x,.stars.live')) return;
   const el = e.target.closest('[data-dnd] [data-mv]') || e.target.closest('[data-long]'); if (!el) return; longStart = [e.clientX, e.clientY]; clearTimeout(longT);
   const box = el.closest('[data-dnd]');
   if (box && el.dataset.mv != null && box.querySelectorAll('[data-mv]').length > 1){ const m = box.dataset.dnd === 'queue' ? 'queue' : 'page'; if (moving !== m) longT = setTimeout(() => { longFired = true; navigator.vibrate?.(12); setMoving(m); }, 420); return; }

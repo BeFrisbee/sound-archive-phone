@@ -87,11 +87,13 @@ mark{background:none;color:var(--acc)}
 .stars .fill{position:absolute;left:0;top:0;bottom:0;overflow:hidden;white-space:nowrap}
 .stars .fill .srow{color:var(--star)}
 .stars.s-big{--sz:31px}
-.stars.s-day{--sz:16px}
-.stars.s-alb{--sz:18px}
-.stars.s-np{--sz:15px}
+.stars.s-day{--sz:19px}
+.stars.s-alb{--sz:21px}
+.stars.s-np{--sz:18.5px}
 .stars.s-sm{--sz:11.5px}
-.stars.live::after{content:"";position:absolute;inset:-11px -6px}
+.stars.live{touch-action:pan-y}
+.stars.live::after{content:"";position:absolute;inset:-14px -10px}
+#rv{position:fixed;z-index:60;transform:translate(-50%,-100%);padding:5px 11px;border-radius:9px;background:#EEF2F8;color:#12151D;font-size:13.5px;font-weight:680;white-space:nowrap;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.4)}#rv[hidden]{display:none}
 
 /* covers in a row or a grid */
 .car{display:flex;align-items:flex-start;gap:10px;overflow-x:auto;padding:0 16px;scroll-padding:0 16px;scroll-snap-type:x proximity;scrollbar-width:none;overscroll-behavior-x:contain}
@@ -290,7 +292,8 @@ mark{background:none;color:var(--acc)}
 .ch b{display:block;font-size:16.5px;font-weight:680;line-height:1.35;color:var(--acc)}
 .ch div>span.one{display:block;font-size:13.5px;line-height:1.4;color:rgba(255,255,255,.85)}
 .ch small{display:block;font-size:12px;color:var(--dim);margin:1px 0 7px}
-.stars.s-card{--sz:20px}
+.stars.s-card{--sz:23px}
+.rx{display:flex;align-items:center;justify-content:space-between;height:34px;margin:0 -6px 0 0}.rx .nx{width:40px;height:40px;display:grid;place-items:center;color:var(--dim);flex:none}.rx .nx.on{color:var(--acc)}.rx .nx svg.i{width:19px;height:19px}.exn{font-size:13px;color:var(--muted)}
 #sheet.card .g{display:grid;grid-template-columns:1fr 1fr;margin-top:8px}
 #sheet.card .g button{display:flex;align-items:center;gap:13px;height:50px;padding-left:4px;text-align:left;font-size:14.5px;font-weight:500;white-space:nowrap}
 #sheet.card .g svg.i{color:var(--acc)}
