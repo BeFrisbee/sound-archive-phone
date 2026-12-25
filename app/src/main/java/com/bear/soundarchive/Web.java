@@ -188,7 +188,7 @@ final class Web extends WebViewClient {
 						.put("metered", App.metered(act)).put("wifiOnly", p.getBoolean("wifiOnly", true)).put("warnData", p.getBoolean("warnData", true))
 						.put("autoSync", p.getBoolean("autoSync", false)).put("lastSync", p.getLong("lastSync", 0)).put("lastSyncText", p.getString("lastSyncText", ""))
 						.put("ahead", p.getBoolean("ahead", true)).put("gapless", p.getBoolean("gapless", true)).put("xfade", p.getInt("xfade", 0)).put("xfadeAlbum", p.getBoolean("xfadeAlbum", false))
-						.put("syncWaiting", p.getBoolean("syncWaiting", false)).put("pending", Ops.pending(act).length())
+						.put("hitches", Hitch.all(act).length()).put("syncWaiting", p.getBoolean("syncWaiting", false)).put("pending", Ops.pending(act).length())
 						.put("root", Music.place).put("insetTop", act.insetTop).put("insetBottom", act.insetBottom);
 			} catch (Exception ignored) {}
 			return o.toString();
@@ -321,6 +321,8 @@ final class Web extends WebViewClient {
 				List<String> l = new ArrayList<>(); for (int k = 0; k < a.length(); k++) l.add(new File(t.store, a.getJSONObject(k).getString("f")).getPath());
 				TidyScan.tell(act, l); return String.valueOf(n);
 			}
+			case "hitches": return Hitch.all(act).toString();
+			case "hitchClear": Hitch.clear(act); return "true";
 			case "stopDownload": stopDownload = true; return "true";
 			case "delete": return String.valueOf(delete(new JSONArray(arg)));
 			case "sync": {

@@ -237,7 +237,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	void load(int startMs, boolean play) {
 		release();
 		JSONObject c = cur();
-		error = ""; counted = false; listened = 0; lastMs = -1; seekTo = Math.max(0, startMs);
+		error = ""; counted = false; listened = 0; lastMs = -1; paceFrom = 0; loadedTo = 0; seekTo = Math.max(0, startMs);
 		prefs().edit().putInt("pt", seekTo).apply();   // the place belongs to this song, not to the one before
 		if (c == null) { hold(); state(); return; }
 		String k = c.optString("k"); if (!trying) { tries = 0; heard = false; } trying = false;
@@ -258,6 +258,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			p.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
 			p.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK);
 			p.setOnPreparedListener(this); p.setOnCompletionListener(this); p.setOnErrorListener(this);
+			p.setOnBufferingUpdateListener((m, percent) -> { if (m == mp) loadedTo = percent; });
 			p.setOnInfoListener((m, what, extra) -> {
 				if (m != mp) return false;
 				if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) { buffering = true; state(); }
@@ -278,6 +279,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			return p;
 		} catch (Exception e) { p.release(); throw e; }
 	}
+	volatile int loadedTo;   // percent of the streamed song that has come in
 	boolean nxtAhead, streams, nxtStreams, held;
 	/** Wi-Fi is kept fully awake only while a song is really coming in over it, not through a pause. */
 	void hold() {
@@ -376,7 +378,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 
 	void seek(int ms) {
 		endFade(); h.removeCallbacks(cross);
-		if (mp != null && prepared) { mp.seekTo(Math.max(0, ms)); lastMs = -1; }
+		if (mp != null && prepared) { mp.seekTo(Math.max(0, ms)); lastMs = -1; paceFrom = 0; }
 		else { seekTo = Math.max(0, ms); prefs().edit().putInt("pt", seekTo).apply(); }
 		state(); meta();
 	}
@@ -430,7 +432,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	/** Looks at what comes after this song: fetches the next songs, opens the next one when the end is near, and arranges how they join. */
 	void lookAhead() {
 		String now = queueVer + "|" + pos + "|" + repeat + "|" + prefs().getBoolean("ahead", true);
-		if (!now.equals(looked) || ticks % 15 == 0) { fetchAhead(); looked = playing ? now : ""; }   // looks at files, so not every second
+		if (!now.equals(looked) || ticks % 15 == 0 || streams && loadedTo >= 95 && !lookedFull) { lookedFull = streams && loadedTo >= 95; fetchAhead(); looked = playing ? now : ""; }   // looks at files, so not every second
 		JSONObject to = nextItem(); boolean may = mp != null && prepared && playing && to != null && to != nxtBad && (gapless() || lead(to) > 0);
 		if (nxt != null && (!may || to != nxtItem)) dropNext();
 		if (!may || old != null) return;
@@ -447,7 +449,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		h.removeCallbacks(cross);
 		if (lead > 0 && left < lead + 1600) h.postDelayed(cross, Math.max(0, left - lead));
 	}
-	String looked = "";
+	String looked = ""; boolean lookedFull;
 	final Runnable cross = new Runnable() { @Override public void run() {
 		if (nxt == null || !nxtReady || !playing || linked || nxtItem != nextItem()) return;
 		int lead = lead(nxtItem), left = left(); if (lead == 0) return;
@@ -460,7 +462,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		int np = nextPos(); MediaPlayer before = mp;
 		h.removeCallbacks(cross); tick();
 		pos = np; mp = nxt; fromAhead = nxtAhead; streams = nxtStreams; tries = 0; heard = true; nxt = null; nxtItem = null; nxtReady = false; linked = false;
-		error = ""; counted = false; listened = 0; lastMs = -1; seekTo = 0; errors = 0; prepared = true; playing = true; buffering = false; wantPlay = false;
+		error = ""; counted = false; listened = 0; lastMs = -1; paceFrom = 0; loadedTo = 0; seekTo = 0; errors = 0; prepared = true; playing = true; buffering = false; wantPlay = false;
 		prefs().edit().putInt("pt", 0).apply();
 		try {
 			if (fade > 0) { before.setNextMediaPlayer(null); mp.setVolume(0f, 0f); old = before; fadeMs = fade; } else mp.setVolume(duck, duck);
@@ -490,9 +492,9 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		if (nxt != null) try { nxt.release(); } catch (Exception ignored) {}
 		nxt = null; nxtItem = null; nxtReady = false; linked = false; hold();
 	}
-	/** Two songs ahead on Wi-Fi, one on mobile data. */
+	/** Two songs ahead on Wi-Fi, one on mobile data; not before the song that is playing has come in far enough itself. */
 	void fetchAhead() {
-		if (!playing || !App.configured(this)) return;
+		if (!playing || !App.configured(this) || streams && loadedTo < 95 && listened < 20) return;
 		List<String> next = new ArrayList<>(), keep = new ArrayList<>();
 		if (prefs().getBoolean("ahead", true) && !"one".equals(repeat)) {
 			int n = App.metered(this) ? 1 : 2;
@@ -509,11 +511,24 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	// counts a play after half the song (at most 30 seconds) has really been heard, like the PC does
 	final Runnable ticker = new Runnable() { @Override public void run() { tick(); state(true); if (playing) lookAhead(); if (playing) h.postDelayed(this, 1000); } };
 	int ticks;
+	/* How far the sound has fallen behind the clock. The place Android gives wavers a little, so a lag counts only when it is still there a second later. */
+	long paceFrom; int paceAt, lagSeen, warm;
+	void pace(int now, long clock) {
+		if (paceFrom == 0 && ++warm < 4) return;   // the first moments after starting always lag a little
+		if (paceFrom == 0 || old != null || buffering || clock - paceFrom > 60000) { paceFrom = clock; paceAt = now; lagSeen = warm = 0; return; }
+		int lag = (int) (clock - paceFrom) - (now - paceAt);
+		if (lag < Hitch.LEAST || lag > 5000 || clock - paceFrom < 3000) { lagSeen = 0; if (lag < 0 || lag > 5000) { paceFrom = clock; paceAt = now; } return; }
+		if (lagSeen == 0) { lagSeen = lag; return; }
+		JSONObject c = cur(); final JSONObject o = new JSONObject();
+		try { o.put("ms", Math.min(lag, lagSeen)).put("t", c == null ? "" : c.optString("t")).put("pos", now).put("src", streams ? "pc" : fromAhead ? "ahead" : "file").put("get", ahead.working()).put("off", !watched).put("end", left() < 32000); } catch (Exception ignored) {}
+		App.IO.execute(() -> Hitch.add(Player.this, o)); paceFrom = clock; paceAt = now; lagSeen = 0;
+	}
 	void tick() {
 		if (mp == null || !prepared) return;
 		int now;
 		try { now = mp.getCurrentPosition(); } catch (Exception e) { return; }
-		if (lastMs >= 0 && playing) { int d = now - lastMs; if (d > 0 && d < 2500) listened += d / 1000.0; }
+		long clock = android.os.SystemClock.elapsedRealtime();
+		if (lastMs >= 0 && playing) { int d = now - lastMs; if (d > 0 && d < 2500) listened += d / 1000.0; pace(now, clock); } else paceFrom = 0;
 		lastMs = now; ticks++;
 		if (listened > 5) tries = 0;   // going well again
 		if (ticks % 5 == 0) savePlace();

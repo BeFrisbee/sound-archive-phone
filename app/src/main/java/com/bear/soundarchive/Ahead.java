@@ -34,6 +34,10 @@ final class Ahead {
 	}
 	private synchronized String todo() { if (!closed) for (String k : wants) if (!at(k).isFile()) return k; return null; }
 	private synchronized boolean wanted(String k) { return !closed && wants.contains(k); }
+	synchronized boolean working() { return worker != null; }
+	/* Not as fast as it goes: taking a whole song at full speed over Wi-Fi can disturb Bluetooth earphones, which share the air with it,
+	   and the song being streamed. This is still about ten times as fast as a FLAC plays. */
+	private static final int PER_SECOND = 1500 * 1024;
 	private synchronized Net net() { return net; }
 
 	private void work() {
@@ -56,8 +60,8 @@ final class Ahead {
 			if (code == 200) from = 0;
 			long len = c.getContentLengthLong(), n = 0;
 			try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(part, from > 0)) {
-				byte[] b = new byte[64 * 1024]; int r;
-				while ((r = in.read(b)) > 0) { out.write(b, 0, r); n += r; if (!wanted(k)) break; for (int w = 0; w < 40 && host.busy() && wanted(k); w++) pause(250); }
+				byte[] b = new byte[32 * 1024]; int r; long t0 = System.nanoTime();
+				while ((r = in.read(b)) > 0) { out.write(b, 0, r); n += r; if (!wanted(k)) break; long early = n * 1000 / PER_SECOND - (System.nanoTime() - t0) / 1000000; if (early > 5) pause(Math.min(early, 500)); for (int w = 0; w < 40 && host.busy() && wanted(k); w++) pause(250); }
 			}
 			if (!wanted(k)) { part.delete(); return false; }
 			if (len >= 0 && n != len) throw new Exception("cut short");
