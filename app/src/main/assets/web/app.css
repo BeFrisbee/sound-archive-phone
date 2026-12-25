@@ -445,3 +445,5 @@ html{overflow-anchor:none}
 .v-dirs{padding-bottom:calc(var(--dock) + var(--sb) + 76px)!important}
 #app.np-open .two,#app.ly-open .two{display:none}
 #sheet .col{display:grid;gap:8px;padding:4px 20px 12px}#sheet .col .btn{justify-content:center;min-height:46px}
+/* the number stands on the line of the title, with or without an artist below */
+.tr .nt{flex:1;min-width:0;display:flex;align-items:baseline;gap:inherit}

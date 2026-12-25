@@ -603,7 +603,7 @@ async function needTags(k){
 function trackList(a, disc){
   const list = disc == null ? a.tracks : a.tracks.filter(t => (t.disc || 1) === disc);
   const some = !allHere(a.tracks);   // the whole album on the phone is said once, above
-  return `<div class="tracks">${list.map((t, i) => `<div class="tr${nowKey() === t.k ? ' now' : ''}${away(t)}" role="button" data-play="${esc(t.k)}" data-ctx="album" data-long="track"><em>${t.no || i + 1}</em><p><b class="one">${esc(t.t)}</b><span class="one">${some && local.has(t.k) ? have : ''}${esc([t.dur ? fmt(t.dur) : '', t.ar && t.ar !== a.ar ? t.ar : ''].filter(Boolean).join(' · '))}</span></p>${rowStars(t.k)}${moreBtn(t.k)}</div>`).join('')}</div>`;
+  return `<div class="tracks">${list.map((t, i) => `<div class="tr${nowKey() === t.k ? ' now' : ''}${away(t)}" role="button" data-play="${esc(t.k)}" data-ctx="album" data-long="track"><div class="nt"><em>${t.no || i + 1}</em><p><b class="one">${esc(t.t)}</b><span class="one">${some && local.has(t.k) ? have : ''}${esc([t.dur ? fmt(t.dur) : '', t.ar && t.ar !== a.ar ? t.ar : ''].filter(Boolean).join(' · '))}</span></p></div>${rowStars(t.k)}${moreBtn(t.k)}</div>`).join('')}</div>`;
 }
 VIEWS.album = v => {
   const a = lib && albumsByKey.get(v.k);
