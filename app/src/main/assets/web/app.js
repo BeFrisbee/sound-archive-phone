@@ -77,7 +77,7 @@ window.SA_insets = (top, bottom, kb) => { kbIn = [top, bottom, kb]; const r = do
 // how much of the page the keyboard covers (nothing when the page itself was made shorter for it)
 function kbSpace(){ fullH = Math.max(fullH, innerHeight); const [, bottom, kb] = kbIn; document.documentElement.style.setProperty('--kb', (kb > 0 ? Math.max(0, kb - bottom - (fullH - innerHeight)) : 0) + 'px'); }
 addEventListener('resize', kbSpace);
-function info(){ try{ return SA ? JSON.parse(SA.info()) : {configured: true, host: 'test', pc: 'TEST-PC', version: 0, pa: false, storage: true, notif: true, metered: false, wifiOnly: true, warnData: true, autoSync: false, pending: 0}; }catch{ return {}; } }
+function info(){ try{ return SA ? JSON.parse(SA.info()) : {configured: true, host: 'test', pc: 'TEST-PC', version: 0, pa: false, storage: true, notif: true, metered: false, wifiOnly: true, warnData: true, ahead: true, gapless: true, xfade: 0, xfadeAlbum: false, autoSync: false, pending: 0}; }catch{ return {}; } }
 
 /* ---------- the library ---------- */
 let lib = null, libFrom = '', libWhy = '', tracks = new Map(), albumsByKey = new Map(), tree = null, local = new Set(), libLoading = false;
@@ -703,6 +703,10 @@ VIEWS.phone = () => {
 
 /* ---------- settings ---------- */
 let setForm = false, setMsg = '', upd = null, updBusy = '';
+const tgRow = (k, t, sub, on, off) => `<button class="r" data-flag="${k}"${off ? ' disabled' : ''}><p><b>${t}</b><span>${sub}</span></p><span class="tg${on ? ' on' : ''}"></span></button>`;
+const xfText = n => n ? n + '초' : '끔';
+document.addEventListener('input', e => { if (e.target.id !== 'xf') return; const n = +e.target.value; e.target.style.setProperty('--v', n / 12 * 100 + '%'); $('#xf-v').textContent = xfText(n); });
+document.addEventListener('change', e => { if (e.target.id !== 'xf') return; const n = +e.target.value; SA?.setXfade(n); const b = $('[data-flag="xfadeAlbum"]'); if (b) b.disabled = !n; });
 VIEWS.set = () => {
   const I = info();
   let h = headBig('설정') + '<div class="set">';
@@ -713,7 +717,12 @@ VIEWS.set = () => {
       ${setMsg ? `<div class="msg">${esc(setMsg)}</div>` : ''}<div style="display:flex;gap:8px"><button class="btn p" data-act="savePc" style="flex:1;justify-content:center">연결</button>${I.configured ? '<button class="btn" data-act="cancelPc">취소</button>' : ''}</div></div>`;
   else h += `<div class="r"><span class="dot ${libFrom === 'pc' ? 'ok' : 'bad'}"></span><p><b>${esc(I.pc || 'PC')}</b><span>${esc(I.host)}${libFrom === 'pc' ? ' · 연결됨' : ' · 연결 안 됨'}${I.pending ? ` · 보낼 변경 ${I.pending}개` : ''}</span></p><button class="lk" data-act="editPc">바꾸기</button></div>
       <button class="r" data-act="reload"><p><b>보관함 새로 받기</b><span>${lib ? `앨범 ${lib.albums.length}장 · ${tracks.size}곡` : '아직 없음'}</span></p><i class="ch">${ic('right')}</i></button>`;
-  h += `</div><div class="h">재생과 받기</div><div class="card">
+  h += `</div><div class="h">곡이 넘어갈 때</div><div class="card">
+      ${tgRow('ahead', '다음 곡 미리 받기', 'PC에서 듣는 곡은 다음에 나올 두 곡을 미리 받아 둬요. 데이터로 들을 때는 한 곡만 받아요', I.ahead)}
+      ${tgRow('gapless', '갭리스 재생', '곡이 끝나는 순간 다음 곡을 바로 이어 틀어요', I.gapless)}
+      <div class="r xf"><p><b>크로스페이드</b><em id="xf-v">${xfText(I.xfade)}</em><span>앞 곡이 작아지면서 다음 곡이 커지며 겹쳐 넘어가요</span><input type="range" id="xf" min="0" max="12" step="1" value="${I.xfade || 0}" style="--v:${(I.xfade || 0) / 12 * 100}%" aria-label="크로스페이드"></p></div>
+      ${tgRow('xfadeAlbum', '같은 앨범 안에서도 크로스페이드', '끄면 한 앨범의 이어지는 곡끼리는 겹치지 않아요', I.xfadeAlbum, !I.xfade)}
+    </div><div class="h">데이터와 받기</div><div class="card">
       <button class="r" data-flag="warnData"><p><b>데이터로 들을 때 먼저 묻기</b><span>FLAC은 한 곡에 30~40MB예요</span></p><span class="tg${I.warnData ? ' on' : ''}"></span></button>
       <button class="r" data-flag="wifiOnly"><p><b>와이파이에서만 받기</b></p><span class="tg${I.wifiOnly ? ' on' : ''}"></span></button>
       <button class="r" data-act="phoneView"><p><b>폰에 받은 음악</b><span>${local.size}곡</span></p><i class="ch">${ic('right')}</i></button>

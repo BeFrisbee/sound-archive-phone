@@ -184,6 +184,7 @@ final class Web extends WebViewClient {
 						.put("notif", Build.VERSION.SDK_INT < 33 || act.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 						.put("metered", App.metered(act)).put("wifiOnly", p.getBoolean("wifiOnly", true)).put("warnData", p.getBoolean("warnData", true))
 						.put("autoSync", p.getBoolean("autoSync", false)).put("lastSync", p.getLong("lastSync", 0)).put("lastSyncText", p.getString("lastSyncText", ""))
+						.put("ahead", p.getBoolean("ahead", true)).put("gapless", p.getBoolean("gapless", true)).put("xfade", p.getInt("xfade", 0)).put("xfadeAlbum", p.getBoolean("xfadeAlbum", false))
 						.put("syncWaiting", p.getBoolean("syncWaiting", false)).put("pending", Ops.pending(act).length())
 						.put("root", Music.place).put("insetTop", act.insetTop).put("insetBottom", act.insetBottom);
 			} catch (Exception ignored) {}
@@ -192,6 +193,11 @@ final class Web extends WebViewClient {
 		@JavascriptInterface public void setFlag(String k, boolean on) {
 			App.prefs(act).edit().putBoolean(k, on).apply();
 			if ("autoSync".equals(k)) AutoSync.schedule(act, on);
+			if (Player.self != null && (k.equals("ahead") || k.equals("gapless") || k.equals("xfadeAlbum"))) Player.send(act, "options", null);
+		}
+		@JavascriptInterface public void setXfade(int seconds) {
+			App.prefs(act).edit().putInt("xfade", Math.max(0, Math.min(12, seconds))).apply();
+			if (Player.self != null) Player.send(act, "options", null);
 		}
 
 		// playback
