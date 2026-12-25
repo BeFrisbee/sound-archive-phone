@@ -73,9 +73,12 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	// ---- commands from the screen (any thread) ----
 	static void send(Context c, String action, String arg) {
 		Intent i = new Intent(c, Player.class).setAction(action);
-		if (arg != null) i.putExtra("arg", arg);
+		// a long list of songs would not fit into what Android passes along, so only a number goes with the command
+		if (arg != null) { String n = String.valueOf(argN.incrementAndGet()); args.put(n, arg); i.putExtra("arg", n); }
 		c.startService(i);
 	}
+	private static final java.util.concurrent.atomic.AtomicInteger argN = new java.util.concurrent.atomic.AtomicInteger();
+	private static final Map<String, String> args = new java.util.concurrent.ConcurrentHashMap<>();
 	static void play(Context c, String queueJson, int index, long posMs) {
 		pendingQueue = queueJson; pendingIndex = index; pendingPos = posMs; pendingPlay = true;
 		send(c, "queue", null);
@@ -101,6 +104,12 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		});
 		Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
 		session.setSessionActivity(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
+		// the play button of the earphones, pressed after this service has ended, comes in through ButtonReceiver
+		try {
+			android.content.ComponentName rx = new android.content.ComponentName(this, ButtonReceiver.class);
+			if (Build.VERSION.SDK_INT >= 31) session.setMediaButtonBroadcastReceiver(rx);
+			else session.setMediaButtonReceiver(PendingIntent.getBroadcast(this, 0, new Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(rx), 0));
+		} catch (Exception ignored) {}
 		session.setActive(true);
 		WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
 		if (wm != null) { wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "sa:stream"); wifi.setReferenceCounted(false); }
@@ -113,7 +122,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 
 	@Override public int onStartCommand(Intent i, int flags, int startId) {
 		String a = i == null ? null : i.getAction();
-		String arg = i == null ? null : i.getStringExtra("arg");
+		String arg = i == null ? null : i.getStringExtra("arg"); if (arg != null && args.containsKey(arg)) arg = args.remove(arg);
 		if (a == null) return START_NOT_STICKY;
 		switch (a) {
 			case "queue": takeQueue(); break;
@@ -132,10 +141,25 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			case "move": try { String[] p = arg.split(","); move(Integer.parseInt(p[0]), Integer.parseInt(p[1])); } catch (Exception ignored) {} break;
 			case "close": stopAll(); break;
 			case "state": state(); break;
+			case "wake": wake(arg); break;
 			case "options": lookAhead(); break;   // the settings for the change between songs
 		}
 		return START_NOT_STICKY;
 	}
+
+	/** Started by the earphones' button: Android wants the notification up at once, whatever happens next. */
+	void wake(String what) {
+		goForeground();
+		if (cur() == null) { stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; stopSelf(); return; }
+		if ("next".equals(what)) next(true); else if ("prev".equals(what)) prev(); else if (!playing) resume();
+		if (!playing && !wantPlay) restLater(REST);
+	}
+
+	/* A paused player stays a foreground service for a while. Otherwise Android ends it about a minute after the app leaves the
+	   screen, and neither the earphones' button nor the end of a phone call could start the music again. */
+	static final long REST = 10 * 60 * 1000L, REST_CALL = 60 * 60 * 1000L;
+	final Runnable rest = new Runnable() { @Override public void run() { if (foreground && !playing && !wantPlay) { stopForeground(STOP_FOREGROUND_DETACH); foreground = false; } } };
+	void restLater(long ms) { h.removeCallbacks(rest); if (foreground) h.postDelayed(rest, ms); }
 
 	// ---- the queue ----
 	JSONObject cur() { return pos >= 0 && pos < order.size() ? items.optJSONObject(order.get(pos)) : null; }
@@ -211,16 +235,16 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		JSONObject c = cur();
 		error = ""; counted = false; listened = 0; lastMs = -1; seekTo = Math.max(0, startMs);
 		prefs().edit().putInt("pt", seekTo).apply();   // the place belongs to this song, not to the one before
-		if (c == null) { state(); return; }
-		String k = c.optString("k");
+		if (c == null) { hold(); state(); return; }
+		String k = c.optString("k"); if (!trying) { tries = 0; heard = false; } trying = false;
 		try {
 			mp = open(k);
 			prepared = false; buffering = true; wantPlay = play;
 			mp.prepareAsync();
 			h.postDelayed(slow, 25000);
 		} catch (Exception e) { error = e.getMessage() == null ? "재생하지 못했어요" : e.getMessage(); buffering = false; wantPlay = false; release(); }
-		meta(); save(); state();
-		if (wantPlay) goForeground(); else { note(); if (foreground) { stopForeground(STOP_FOREGROUND_DETACH); foreground = false; } }   // from the first moment, so locking the screen while it loads does not end it
+		hold(); meta(); save(); state();
+		if (wantPlay) goForeground(); else { note(); restLater(REST); }   // from the first moment, so locking the screen while it loads does not end it
 	}
 
 	/** A player for this song, not prepared yet. */
@@ -244,22 +268,34 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 				Net n = App.net(this);
 				Map<String, String> head = new HashMap<>(); head.put("X-Code", n.code);
 				p.setDataSource(this, Uri.parse(n.base() + "/file?p=" + URLEncoder.encode(k, "UTF-8")), head);
-				if (wifi != null) wifi.acquire();
 			}
-			if (mp == null) fromAhead = a != null; else nxtAhead = a != null;
+			boolean far = !f.isFile() && a == null;
+			if (mp == null) { fromAhead = a != null; streams = far; } else { nxtAhead = a != null; nxtStreams = far; }
 			return p;
 		} catch (Exception e) { p.release(); throw e; }
 	}
-	boolean nxtAhead;
+	boolean nxtAhead, streams, nxtStreams, held;
+	/** Wi-Fi is kept fully awake only while a song is really coming in over it, not through a pause. */
+	void hold() {
+		boolean want = (playing || wantPlay) && (mp != null && streams || nxt != null && nxtStreams);
+		if (wifi == null || want == held) return; held = want;
+		try { if (want) wifi.acquire(); else wifi.release(); } catch (Exception ignored) {}
+	}
 
+	// the connection was lost in the middle of a song (out of the house: from Wi-Fi to mobile data): tries again by itself from the same place
+	int tries; boolean heard, trying;
+	static final int[] AGAIN = {2000, 5000, 10000};
+	final Runnable again = new Runnable() { @Override public void run() { if (mp == null && wantPlay) { trying = true; load(lastPos(), true); } } };
+
+	static final int SLOW = -99;
 	/** The PC never answered: say so instead of waiting for ever. */
-	final Runnable slow = new Runnable() { @Override public void run() { if (mp != null && !prepared) onError(mp, 0, 0); } };
+	final Runnable slow = new Runnable() { @Override public void run() { if (mp != null && !prepared) onError(mp, SLOW, 0); } };
 
 	@Override public void onPrepared(MediaPlayer m) {
 		if (m == nxt) { nxtReady = true; lookAhead(); return; }
 		if (m != mp) return;
 		h.removeCallbacks(slow);
-		prepared = true; buffering = false;
+		prepared = true; buffering = false; if (wantPlay) heard = true;
 		if (seekTo > 0) { try { mp.seekTo(seekTo); } catch (Exception ignored) {} seekTo = 0; }
 		meta();
 		if (wantPlay) resume(); else { state(); note(); }
@@ -280,32 +316,42 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		if (m != mp) return true;
 		if (fromAhead) { int p = prepared ? Math.max(0, lastMs) : seekTo; boolean go = playing || wantPlay; ahead.drop(curKey()); load(p, go); return true; }   // straight from the PC instead
 		boolean local = App.music(curKey() == null ? "" : curKey()).isFile();
+		int at = prepared ? Math.max(0, lastMs) : seekTo;   // pressing play again goes on from here
+		int most = heard ? AGAIN.length : what == SLOW ? 0 : 1;
+		if (!local && App.configured(this) && (playing || wantPlay) && tries < most) {
+			int wait = AGAIN[tries]; tries += what == SLOW ? 2 : 1;
+			release(); seekTo = at; prefs().edit().putInt("pt", at).apply();
+			buffering = true; wantPlay = true; goForeground(); state(); h.postDelayed(again, wait); return true;
+		}
 		error = local ? "이 파일을 재생하지 못했어요" : "PC에서 곡을 받아 오지 못했어요. PC가 켜져 있는지 확인해 주세요.";
 		boolean wanted = playing || wantPlay;
-		int at = prepared ? Math.max(0, lastMs) : seekTo;   // pressing play again goes on from here
 		playing = false; buffering = false; wantPlay = false; release(); seekTo = at;
 		prefs().edit().putInt("pt", at).apply();
 		state(); note();
 		// a broken file on the phone is skipped, but not endlessly; when the PC is away every song would fail, so it waits here
-		if (local && wanted && ++errors < 3 && order.size() > 1) h.postDelayed(() -> { if (mp == null) next(true); }, 1200);
-		else if (foreground) { stopForeground(STOP_FOREGROUND_DETACH); foreground = false; }
+		if (local && wanted && ++errors < 3 && order.size() > 1) h.postDelayed(skip, 1200);
+		else restLater(REST);
 		return true;
 	}
 
+	final Runnable skip = new Runnable() { @Override public void run() { if (mp == null) next(true); } };
+
 	void resume() {
-		if (mp == null) { if (cur() != null) { load(lastPos(), true); } return; }
+		h.removeCallbacks(rest);
+		if (mp == null) { h.removeCallbacks(again); tries = 0; if (cur() != null) { load(lastPos(), true); } return; }
 		if (!prepared) { wantPlay = true; state(); return; }
-		if (!askFocus()) return;
-		mp.setVolume(duck, duck); mp.start(); playing = true; wantPlay = false; errors = 0;
+		if (!askFocus()) { wantPlay = false; hold(); state(); return; }   // during a call, for example
+		mp.setVolume(duck, duck); mp.start(); playing = true; wantPlay = false; errors = 0; hold();
 		noisy(true); goForeground(); h.removeCallbacks(ticker); h.post(ticker);
 		state(); note(); meta();
 	}
 
 	void pause() {
 		wantPlay = false; endFade(); h.removeCallbacks(cross);
+		if (mp == null) { h.removeCallbacks(again); buffering = false; }   // was waiting to try the connection again
 		if (mp != null && prepared && mp.isPlaying()) mp.pause();
-		playing = false; noisy(false); tick(); save(); state(); note();
-		if (foreground) { stopForeground(STOP_FOREGROUND_DETACH); foreground = false; }
+		playing = false; noisy(false); tick(); hold(); save(); state(); note();
+		restLater(lostTransient ? REST_CALL : REST);
 	}
 
 	void next(boolean byHand) {
@@ -379,7 +425,8 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 
 	/** Looks at what comes after this song: fetches the next songs, opens the next one when the end is near, and arranges how they join. */
 	void lookAhead() {
-		fetchAhead();
+		String now = queueVer + "|" + pos + "|" + repeat + "|" + prefs().getBoolean("ahead", true);
+		if (!now.equals(looked) || ticks % 15 == 0) { fetchAhead(); looked = playing ? now : ""; }   // looks at files, so not every second
 		JSONObject to = nextItem(); boolean may = mp != null && prepared && playing && to != null && to != nxtBad && (gapless() || lead(to) > 0);
 		if (nxt != null && (!may || to != nxtItem)) dropNext();
 		if (!may || old != null) return;
@@ -387,7 +434,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		if (nxt == null) {
 			if (left > 30000) return;
 			nxtItem = to; nxtReady = false;
-			try { nxt = open(to.optString("k")); nxt.prepareAsync(); } catch (Exception e) { nxtBad = to; dropNext(); }
+			try { nxt = open(to.optString("k")); nxt.prepareAsync(); hold(); } catch (Exception e) { nxtBad = to; dropNext(); }
 			return;
 		}
 		if (!nxtReady) return;
@@ -396,6 +443,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		h.removeCallbacks(cross);
 		if (lead > 0 && left < lead + 1600) h.postDelayed(cross, Math.max(0, left - lead));
 	}
+	String looked = "";
 	final Runnable cross = new Runnable() { @Override public void run() {
 		if (nxt == null || !nxtReady || !playing || linked || nxtItem != nextItem()) return;
 		int lead = lead(nxtItem), left = left(); if (lead == 0) return;
@@ -407,7 +455,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	void takeNext(int fade) {
 		int np = nextPos(); MediaPlayer before = mp;
 		h.removeCallbacks(cross); tick();
-		pos = np; mp = nxt; fromAhead = nxtAhead; nxt = null; nxtItem = null; nxtReady = false; linked = false;
+		pos = np; mp = nxt; fromAhead = nxtAhead; streams = nxtStreams; tries = 0; heard = true; nxt = null; nxtItem = null; nxtReady = false; linked = false;
 		error = ""; counted = false; listened = 0; lastMs = -1; seekTo = 0; errors = 0; prepared = true; playing = true; buffering = false; wantPlay = false;
 		prefs().edit().putInt("pt", 0).apply();
 		try {
@@ -415,7 +463,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			mp.start();   // already sounding when the two were joined; this also takes the wake lock
 		} catch (Exception e) { old = null; before.release(); load(0, true); return; }
 		if (fade > 0) h.post(fader); else before.release();
-		if (fade == 0 && wifi != null && App.music(curKey()).isFile()) try { wifi.release(); } catch (Exception ignored) {}
+		hold();
 		meta(); save(); state(); note(); fetchAhead();
 	}
 	// equal-power curves, so the loudness stays even through the change
@@ -436,7 +484,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		h.removeCallbacks(cross);
 		if (linked && mp != null) try { mp.setNextMediaPlayer(null); } catch (Exception ignored) {}
 		if (nxt != null) try { nxt.release(); } catch (Exception ignored) {}
-		nxt = null; nxtItem = null; nxtReady = false; linked = false;
+		nxt = null; nxtItem = null; nxtReady = false; linked = false; hold();
 	}
 	/** Two songs ahead on Wi-Fi, one on mobile data. */
 	void fetchAhead() {
@@ -455,14 +503,16 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	}
 
 	// counts a play after half the song (at most 30 seconds) has really been heard, like the PC does
-	final Runnable ticker = new Runnable() { @Override public void run() { tick(); state(); if (playing) lookAhead(); if (playing) h.postDelayed(this, 1000); } };
+	final Runnable ticker = new Runnable() { @Override public void run() { tick(); state(true); if (playing) lookAhead(); if (playing) h.postDelayed(this, 1000); } };
 	int ticks;
 	void tick() {
 		if (mp == null || !prepared) return;
 		int now;
 		try { now = mp.getCurrentPosition(); } catch (Exception e) { return; }
 		if (lastMs >= 0 && playing) { int d = now - lastMs; if (d > 0 && d < 2500) listened += d / 1000.0; }
-		lastMs = now;
+		lastMs = now; ticks++;
+		if (listened > 5) tries = 0;   // going well again
+		if (ticks % 5 == 0) savePlace();
 		if (counted) return;
 		int dur = 0; try { dur = mp.getDuration(); } catch (Exception ignored) {}
 		double need = dur > 0 ? Math.min(30, dur / 2000.0) : 30;
@@ -473,7 +523,6 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 				Ops.flush(this);
 			}
 		}
-		if (++ticks % 5 == 0) save();
 	}
 
 	// ---- what the screen, the notification and the lock screen show ----
@@ -493,13 +542,19 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		} catch (Exception ignored) {}
 		return s.toString();
 	}
-	void state() {
-		Listener l = listener; if (l != null) l.onState(stateJson());
+	/** The app is on the screen. While it is not, the page is told only what changes, not every second that passes. */
+	static volatile boolean watched = true;
+	boolean toldCount;
+	void state() { state(false); }
+	void state(boolean second) {
+		Listener l = listener; if (l != null && (!second || watched || counted != toldCount)) { toldCount = counted; l.onState(stateJson()); }
+		if (second && ticks % 10 != 0) return;   // Android counts the seconds on by itself
 		PlaybackState.Builder b = new PlaybackState.Builder()
 				.setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT
 						| PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP);
 		long at = 0; try { if (mp != null && prepared) at = mp.getCurrentPosition(); } catch (Exception ignored) {}
-		b.setState(playing ? PlaybackState.STATE_PLAYING : buffering && wantPlay ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED, at, playing ? 1f : 0f);
+		boolean stuck = buffering && (playing || wantPlay);
+		b.setState(stuck ? PlaybackState.STATE_BUFFERING : playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, at, playing && !stuck ? 1f : 0f);
 		session.setPlaybackState(b.build());
 	}
 
@@ -514,9 +569,9 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		JSONObject c = cur(); if (c == null) return;
 		String ak = c.optString("ak");
 		if (!ak.equals(artFor)) {
-			artFor = ak; art = null;
+			art = null; artFor = null;   // not here yet: looked for again the next time
 			File f = App.cover(this, ak, c.optString("cv"));
-			if (f.isFile()) try { art = BitmapFactory.decodeFile(f.getPath()); } catch (Exception ignored) {}
+			if (f.isFile()) try { art = BitmapFactory.decodeFile(f.getPath()); artFor = ak; } catch (Exception ignored) {}
 		}
 		long dur = 0; try { if (mp != null && prepared) dur = mp.getDuration(); } catch (Exception ignored) {}
 		if (dur <= 0) dur = c.optInt("d") * 1000L;
@@ -556,6 +611,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		try { nm.notify(NOTE, build()); } catch (Exception ignored) {}
 	}
 	void goForeground() {
+		h.removeCallbacks(rest);
 		if (foreground) { note(); return; }
 		try {
 			if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
@@ -565,38 +621,59 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	}
 
 	void stopAll() {
-		pause(); release();
+		pause(); release(); h.removeCallbacks(rest); if (foreground) { stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; }
 		NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE); nm.cancel(NOTE);
 		stopSelf();
 	}
 
 	void release() {
-		h.removeCallbacks(ticker); h.removeCallbacks(slow); dropNext(); nxtBad = null; h.removeCallbacks(fader);
+		h.removeCallbacks(ticker); h.removeCallbacks(slow); h.removeCallbacks(again); h.removeCallbacks(skip); dropNext(); nxtBad = null; h.removeCallbacks(fader);
 		if (old != null) { try { old.release(); } catch (Exception ignored) {} old = null; }
 		if (mp != null) { try { mp.release(); } catch (Exception ignored) {} mp = null; }
-		prepared = false; playing = false;
-		if (wifi != null) try { wifi.release(); } catch (Exception ignored) {}
+		prepared = false; playing = false; hold();
 	}
 
 	// ---- the queue survives the app being closed ----
 	SharedPreferences prefs() { return App.prefs(this); }
+	/* The list itself is in a file of its own, written only when it changes: with thousands of songs it is large, and the settings are
+	   written as a whole every time. The place in the song goes with the settings. */
+	static volatile String kept;   // what the file holds, or will in a moment
+	private static final java.util.concurrent.ExecutorService WRITER = java.util.concurrent.Executors.newSingleThreadExecutor();
+	int keptVer = -1;
+	static File queueFile(Context c) { return new File(c.getFilesDir(), "queue.json"); }
 	void save() {
-		JSONArray o = new JSONArray(); for (int k : order) o.put(k);
-		int at = 0; try { if (mp != null && prepared) at = mp.getCurrentPosition(); } catch (Exception ignored) {}
-		SharedPreferences.Editor e = prefs().edit().putString("pq", items.toString()).putString("po", o.toString()).putInt("pp", pos)
-				.putBoolean("psh", shuffle).putString("prep", repeat);
-		if (mp != null && prepared) e.putInt("pt", at);
+		if (keptVer != queueVer) {
+			keptVer = queueVer; JSONArray o = new JSONArray(); for (int k : order) o.put(k);
+			final String s; try { s = new JSONObject().put("items", items).put("order", o).toString(); } catch (Exception e) { return; }
+			kept = s; final File f = queueFile(this);
+			WRITER.execute(() -> { try { App.writeFile(f, s.getBytes("UTF-8")); } catch (Exception ignored) {} });
+		}
+		savePlace();
+	}
+	void savePlace() {
+		SharedPreferences.Editor e = prefs().edit().putInt("pp", pos).putBoolean("psh", shuffle).putString("prep", repeat);
+		if (mp != null && prepared) try { e.putInt("pt", mp.getCurrentPosition()); } catch (Exception ignored) {}
 		else if (cur() == null) e.putInt("pt", 0);
 		e.apply();
 	}
+	/** {items, order} as last saved; older versions kept them with the settings. */
+	static JSONObject stored(Context c) {
+		try {
+			if (kept == null) { File f = queueFile(c); if (f.isFile()) kept = new String(App.readFile(f), "UTF-8"); }
+			if (kept != null) return new JSONObject(kept);
+			SharedPreferences p = App.prefs(c);
+			return new JSONObject().put("items", new JSONArray(p.getString("pq", "[]"))).put("order", new JSONArray(p.getString("po", "[]")));
+		} catch (Exception e) { return new JSONObject(); }
+	}
+	static JSONArray part(JSONObject o, String k) { JSONArray a = o.optJSONArray(k); return a == null ? new JSONArray() : a; }
 	void restore() {
 		SharedPreferences p = prefs();
 		try {
-			items = new JSONArray(p.getString("pq", "[]"));
-			JSONArray o = new JSONArray(p.getString("po", "[]"));
+			JSONObject s = stored(this); items = part(s, "items"); JSONArray o = part(s, "order");
 			order = new ArrayList<>(); for (int k = 0; k < o.length(); k++) if (o.getInt(k) < items.length()) order.add(o.getInt(k));
-			pos = Math.min(p.getInt("pp", -1), order.size() - 1);
+			pos = Math.min(p.getInt("pp", -1), order.size() - 1); if (pos < 0 && !order.isEmpty()) pos = 0;
 			shuffle = p.getBoolean("psh", false); repeat = p.getString("prep", "all");
+			if (p.contains("pq")) { save(); p.edit().remove("pq").remove("po").apply(); } else keptVer = queueVer;
 		} catch (Exception e) { items = new JSONArray(); order = new ArrayList<>(); pos = -1; }
 	}
 	/** What the mini player shows before the service has started (right after the app opens). */
@@ -605,7 +682,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		SharedPreferences p = App.prefs(c);
 		JSONObject s = new JSONObject();
 		try {
-			JSONArray items = new JSONArray(p.getString("pq", "[]")), o = new JSONArray(p.getString("po", "[]"));
+			JSONObject q = stored(c); JSONArray items = part(q, "items"), o = part(q, "order");
 			int pos = p.getInt("pp", -1);
 			JSONObject item = pos >= 0 && pos < o.length() ? items.optJSONObject(o.getInt(pos)) : null;
 			s.put("item", item == null ? JSONObject.NULL : item); s.put("pos", pos); s.put("n", o.length()); s.put("qv", 0);
@@ -617,12 +694,11 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	}
 	static String savedQueue(Context c) {
 		if (self != null) return queueJson();
-		SharedPreferences p = App.prefs(c);
 		JSONObject q = new JSONObject();
 		try {
-			JSONArray items = new JSONArray(p.getString("pq", "[]")), o = new JSONArray(p.getString("po", "[]")), list = new JSONArray();
+			JSONObject s = stored(c); JSONArray items = part(s, "items"), o = part(s, "order"), list = new JSONArray();
 			for (int k = 0; k < o.length(); k++) if (o.getInt(k) < items.length()) list.put(items.get(o.getInt(k)));
-			q.put("items", list); q.put("pos", p.getInt("pp", -1)); q.put("qv", 0);
+			q.put("items", list); q.put("pos", App.prefs(c).getInt("pp", -1)); q.put("qv", 0);
 		} catch (Exception ignored) {}
 		return q.toString();
 	}
@@ -630,7 +706,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	@Override public void onTaskRemoved(Intent root) { if (!playing) stopAll(); }
 
 	@Override public void onDestroy() {
-		save(); release(); noisy(false); ahead.close();
+		save(); release(); h.removeCallbacksAndMessages(null); noisy(false); ahead.close();
 		if (focus != null) am.abandonAudioFocusRequest(focus);
 		session.release();
 		if (self == this) self = null;

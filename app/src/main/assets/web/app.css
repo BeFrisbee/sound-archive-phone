@@ -228,7 +228,7 @@ mark{background:none;color:var(--acc)}
 #mini b{display:block;font-size:14px;font-weight:600;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #mini p span{display:block;font-size:12.5px;color:var(--muted);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #mini-s.bad{color:#ff9d9d}
-#mini .ln{position:absolute;left:0;bottom:0;height:2px;width:0;background:var(--acc)}
+#mini .ln{position:absolute;left:0;bottom:0;height:2px;width:100%;transform:scaleX(0);transform-origin:0 0;background:var(--acc)}
 .ib{width:46px;height:52px;display:grid;place-items:center;flex:none}
 .ib svg.i{width:22px;height:22px}
 #mini-pp{color:var(--acc);margin-right:-6px}

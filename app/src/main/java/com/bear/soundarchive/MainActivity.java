@@ -39,6 +39,16 @@ public class MainActivity extends Activity {
 			android.view.WindowManager.LayoutParams p = getWindow().getAttributes(); p.preferredDisplayModeId = best.getModeId(); getWindow().setAttributes(p);
 		}
 
+		makePage();
+
+		mine = json -> runOnUiThread(() -> js("window.SA_state&&SA_state(" + json + ")"));
+		Player.listener = mine;
+		AutoSync.onOpen(this);
+		Ops.flush(this);
+	}
+
+	@SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+	void makePage() {
 		web = new WebView(this);
 		web.setBackgroundColor(Color.parseColor("#12151D"));
 		WebSettings s = web.getSettings();
@@ -63,13 +73,21 @@ public class MainActivity extends Activity {
 		});
 		setContentView(web);
 		web.loadUrl("https://" + Web.HOST + "/");
-
-		mine = json -> runOnUiThread(() -> js("window.SA_state&&SA_state(" + json + ")"));
-		Player.listener = mine;
-		if (Player.self != null) Player.self.state();
-		AutoSync.onOpen(this);
-		Ops.flush(this);
 	}
+
+	/** The page's process was ended by Android: a new page, now or when the app is next on the screen. The music goes on. */
+	void pageGone(WebView v) {
+		if (v != web) return; web = null; loaded = false;
+		if (v.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) v.getParent()).removeView(v);
+		v.destroy(); if (Player.watched) makePage();
+	}
+
+	@Override protected void onStart() {
+		super.onStart(); Player.watched = true;
+		if (web == null) makePage(); else web.onResume();
+		if (Player.self != null) Player.self.state();
+	}
+	@Override protected void onStop() { Player.watched = false; if (web != null) web.onPause(); super.onStop(); }
 
 	void insets() { if (loaded) js("window.SA_insets&&SA_insets(" + insetTop + "," + insetBottom + "," + keyboard + ")"); }
 
