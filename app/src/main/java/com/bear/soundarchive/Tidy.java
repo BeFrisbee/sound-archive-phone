@@ -25,13 +25,14 @@ final class Tidy {
 	static final Pattern COVER = Pattern.compile("(?i)^(cover|folder|front|album|jacket)\\.(jpe?g|png|webp)$");
 	interface Progress { void at(int done, int total); }
 
-	final File store, music, download, journal;
-	/** store = the phone's shared storage, journal = where the moves are written down. */
-	Tidy(File store, File journal) { this.store = store; this.music = new File(store, "Music"); this.download = new File(store, "Download"); this.journal = journal; }
+	final File store, music, journal; final List<File> from = new ArrayList<>();
+	/** store = the phone's shared storage, music = the app's folder, sources = the folders to look through (from the storage), journal = where the moves are written down. */
+	Tidy(File store, File music, List<String> sources, File journal) { this.store = store; this.music = music; this.journal = journal; for (String s : sources) from.add(new File(store, s)); }
 
-	/** Songs in Music and Download. */
+	/** Songs in the chosen folders, each once even when one folder is inside another. */
 	List<File> songs() {
-		List<File> out = new ArrayList<>(); walk(music, out, 0); walk(download, out, 0); return out;
+		List<File> out = new ArrayList<>(); Set<String> seen = new java.util.HashSet<>(); for (File d : from) walk(d, out, 0);
+		List<File> once = new ArrayList<>(); for (File f : out) if (seen.add(f.getPath())) once.add(f); return once;
 	}
 	private void walk(File dir, List<File> out, int depth) {
 		File[] l = dir.listFiles(); if (l == null || depth > 12) return;
@@ -41,11 +42,17 @@ final class Tidy {
 
 	private static boolean inside(File f, File dir) throws Exception { return f.getCanonicalPath().startsWith(dir.getCanonicalPath() + File.separator); }
 	private File source(String p) throws Exception {
-		File f = new File(store, p); if (!inside(f, music) && !inside(f, download)) throw new Exception("옮길 수 없는 위치예요: " + p); return f;
+		File f = new File(store, p); if (!inside(f, store) || inside(f, new File(store, "Android"))) throw new Exception("옮길 수 없는 위치예요: " + p); return f;
 	}
+	private File song(String p) throws Exception { File f = source(p); if (!Music.AUDIO.matcher(f.getName()).matches()) throw new Exception("음악 파일이 아니에요: " + p); return f; }
 	private File target(String k) throws Exception {
 		File f = new File(music, k); if (!inside(f, music)) throw new Exception("옮길 수 없는 위치예요: " + k); return f;
 	}
+	/** The app's folder, the folders around it, and the phone's own folders (Download, Music, …) are never taken away. */
+	private boolean stays(File d) { return d.equals(store) || store.equals(d.getParentFile()) || d.equals(music) || music.getPath().startsWith(d.getPath() + File.separator); }
+	/** The app's folder was changed together with a move: undoing the move goes back to it too. */
+	void notePlace(String old) throws Exception { try (FileOutputStream o = new FileOutputStream(journal, true)) { o.write((new JSONObject().put("place", old).toString() + "\n").getBytes("UTF-8")); } }
+
 	private static String base(File f) { return f.getName().replaceAll("\\.[^.]+$", ""); }
 
 	private void note(File from, File to, boolean song) throws Exception {
@@ -70,7 +77,7 @@ final class Tidy {
 		for (int k = 0; k < moves.length(); k++) {
 			JSONObject m = moves.getJSONObject(k); String fp = m.getString("f"); boolean ok = false;
 			try {
-				File f = source(fp), t = target(m.getString("t")); File lrc = new File(f.getParentFile(), base(f) + ".lrc");
+				File f = song(fp), t = target(m.getString("t")); File lrc = new File(f.getParentFile(), base(f) + ".lrc");
 				ok = rename(f, t, true);
 				if (ok) {
 					n++; if (lrc.isFile()) rename(lrc, new File(t.getParentFile(), base(t) + ".lrc"), false);
@@ -82,7 +89,7 @@ final class Tidy {
 		}
 		// a cover picture left behind goes along when all the songs beside it went to one folder
 		for (Map.Entry<File, Set<File>> e : went.entrySet()) {
-			File d = e.getKey(); if (e.getValue().size() != 1 || d.equals(music) || d.equals(download) || !d.isDirectory()) continue;
+			File d = e.getKey(); if (e.getValue().size() != 1 || stays(d) || !d.isDirectory()) continue;
 			File to = e.getValue().iterator().next(); if (to.equals(d)) continue;
 			File[] left = d.listFiles(); if (left == null) continue; boolean songsLeft = false;
 			for (File x : left) if (x.isDirectory() || Music.AUDIO.matcher(x.getName()).matches()) songsLeft = true;
@@ -102,9 +109,10 @@ final class Tidy {
 	}
 	/** Puts everything back, the last move first. What is no longer there, or whose old place is taken, is left alone. */
 	JSONObject undo(Progress p) throws Exception {
-		List<JSONObject> l = notes(); int n = 0, left = 0; Set<File> dirs = new LinkedHashSet<>();
+		List<JSONObject> l = notes(); int n = 0, left = 0; String place = null; Set<File> dirs = new LinkedHashSet<>();
 		for (int k = l.size() - 1; k >= 0; k--) {
-			JSONObject o = l.get(k); File from = new File(store, o.getString("t")), to = new File(store, o.getString("f")); boolean song = o.optInt("s") == 1, same = from.getPath().equalsIgnoreCase(to.getPath());
+			JSONObject o = l.get(k); if (!o.optString("place").isEmpty()) { place = o.optString("place"); continue; }
+			File from = new File(store, o.getString("t")), to = new File(store, o.getString("f")); boolean song = o.optInt("s") == 1, same = from.getPath().equalsIgnoreCase(to.getPath());
 			boolean ok = false;
 			if (from.isFile() && (same || !to.exists())) {
 				to.getParentFile().mkdirs();
@@ -116,18 +124,19 @@ final class Tidy {
 		}
 		for (File d : dirs) prune(d);
 		journal.delete();
-		return new JSONObject().put("back", n).put("left", left);
+		JSONObject r = new JSONObject().put("back", n).put("left", left); if (place != null) r.put("place", place); return r;
 	}
 	private void prune(File d) {
-		while (d != null && !d.equals(music) && !d.equals(download) && !d.equals(store)) { String[] x = d.list(); if (x == null || x.length > 0 || !d.delete()) return; d = d.getParentFile(); }
+		while (d != null && !stays(d)) { String[] x = d.list(); if (x == null || x.length > 0 || !d.delete()) return; d = d.getParentFile(); }
 	}
 
 	/** Folders the moved songs left empty (nothing in them, or only other empty folders). */
 	JSONArray empty() {
 		Set<String> out = new LinkedHashSet<>();
 		for (JSONObject o : notes()) {
+			if (o.optString("f").isEmpty()) continue;
 			File d = new File(store, o.optString("f")).getParentFile(); File top = null;
-			while (d != null && !d.equals(music) && !d.equals(download) && !d.equals(store) && d.isDirectory() && hollow(d)) { top = d; d = d.getParentFile(); }
+			while (d != null && !stays(d) && d.isDirectory() && hollow(d)) { top = d; d = d.getParentFile(); }
 			if (top != null) out.add(rel(top));
 		}
 		JSONArray a = new JSONArray(); for (String x : out) a.put(x); return a;
@@ -142,7 +151,7 @@ final class Tidy {
 	int deleteCopies(JSONArray list) throws Exception {
 		int n = 0;
 		for (int k = 0; k < list.length(); k++) {
-			JSONObject o = list.getJSONObject(k); File f = source(o.getString("f")), t = target(o.getString("t"));
+			JSONObject o = list.getJSONObject(k); File f = song(o.getString("f")), t = target(o.getString("t"));
 			if (!f.isFile() || !t.isFile() || t.length() == 0 || f.getCanonicalPath().equalsIgnoreCase(t.getCanonicalPath())) continue;
 			File lrc = new File(f.getParentFile(), base(f) + ".lrc");
 			if (f.delete()) { n++; if (lrc.isFile()) lrc.delete(); prune(f.getParentFile()); }

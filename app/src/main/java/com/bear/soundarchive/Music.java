@@ -29,7 +29,9 @@ final class Music {
 	final Context ctx; final Net net;
 	Music(Context ctx, Net net) { this.ctx = ctx; this.net = net; }
 
-	static File root() { return new File(Environment.getExternalStorageDirectory(), "Music"); }
+	/** The folder the person chose for the app's songs, from the phone's shared storage; read from the settings when the app starts (Main). */
+	static volatile String place = "Music";
+	static File root() { return new File(Environment.getExternalStorageDirectory(), place); }
 
 	static final class Item { String rel; long size, mtime; File dst; boolean phoneEdited; }
 	static final class Check {

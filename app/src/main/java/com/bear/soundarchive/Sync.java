@@ -25,10 +25,13 @@ final class Sync {
 		if (TidyScan.mend(ctx, songs)) Pa.reload(ctx, "playlists");   // lists that lost songs only because the files were moved
 		JSONArray tracks = new JSONArray();
 		for (Pa.Song s : songs.values())
-			tracks.put(new JSONObject().put("id", s.id).put("path", s.path()).put("rating", s.rating).put("total", s.total).put("playedAt", s.playedAt));
+			tracks.put(new JSONObject().put("id", s.id).put("path", pcPath(s.path())).put("rating", s.rating).put("total", s.total).put("playedAt", s.playedAt));
 		JSONObject body = new JSONObject().put("tracks", tracks).put("lists", Pa.lists(cr));
 		return plan = net.post("/sync", body);
 	}
+
+	/** The PC finds a song by what comes after "Music/", whatever the app's folder on this phone is called. */
+	static String pcPath(String path) { String p = ListKeep.place(path), root = Music.place + "/"; return p.startsWith(root) ? "primary/Music/" + p.substring(root.length()) : path; }
 
 	/** Step 2: change Poweramp, settle conflicts with the person's choices ({key: "pc"|"phone"}), then tell the PC. */
 	JSONObject finish(JSONObject choices) throws Exception {

@@ -23,7 +23,9 @@
 
     <application
         android:label="사운드 아카이브"
-        android:icon="@drawable/ic_app"
+        android:name=".Main"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:allowBackup="false"
         android:requestLegacyExternalStorage="true"

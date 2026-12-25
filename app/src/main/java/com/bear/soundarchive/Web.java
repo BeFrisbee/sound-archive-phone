@@ -185,7 +185,7 @@ final class Web extends WebViewClient {
 						.put("metered", App.metered(act)).put("wifiOnly", p.getBoolean("wifiOnly", true)).put("warnData", p.getBoolean("warnData", true))
 						.put("autoSync", p.getBoolean("autoSync", false)).put("lastSync", p.getLong("lastSync", 0)).put("lastSyncText", p.getString("lastSyncText", ""))
 						.put("syncWaiting", p.getBoolean("syncWaiting", false)).put("pending", Ops.pending(act).length())
-						.put("insetTop", act.insetTop).put("insetBottom", act.insetBottom);
+						.put("root", Music.place).put("insetTop", act.insetTop).put("insetBottom", act.insetBottom);
 			} catch (Exception ignored) {}
 			return o.toString();
 		}
@@ -266,7 +266,7 @@ final class Web extends WebViewClient {
 			case "local": return local().toString();
 			case "download": return download(new JSONObject(arg));
 			case "tidyInfo": { Tidy t = TidyScan.tidy(act); return new JSONObject().put("n", t.undoable()).put("at", t.journal.lastModified()).toString(); }
-			case "tidyScan": needFiles(); return TidyScan.scan(act, this::tidyAt).toString();
+			case "tidyScan": needFiles(); return TidyScan.scan(act, new JSONArray(arg), this::tidyAt).toString();
 			case "stat": {   // sizes of the PC's files, a part at a time: the list is long
 				JSONArray keys = new JSONArray(arg), out = new JSONArray(); Net n = App.net(act);
 				for (int k = 0; k < keys.length(); k += 400) {
@@ -279,7 +279,7 @@ final class Web extends WebViewClient {
 			case "tidyMove": {
 				needFiles(); Tidy t = TidyScan.tidy(act); JSONArray a = new JSONArray(arg); TidyScan.Lists keep = TidyScan.lists(act); JSONObject r = t.move(a, this::tidyAt);
 				Set<String> not = new HashSet<>(); for (int k = 0; k < r.getJSONArray("skipped").length(); k++) not.add(r.getJSONArray("skipped").getString(k));
-				java.util.Map<String, String> went = new java.util.HashMap<>(); for (int k = 0; k < a.length(); k++) { JSONObject m = a.getJSONObject(k); if (!not.contains(m.getString("f"))) went.put(m.getString("f"), "Music/" + m.getString("t")); }
+				java.util.Map<String, String> went = new java.util.HashMap<>(); for (int k = 0; k < a.length(); k++) { JSONObject m = a.getJSONObject(k); if (!not.contains(m.getString("f"))) went.put(m.getString("f"), t.rel(new File(t.music, m.getString("t")))); }
 				TidyScan.note(act, keep, went);
 				List<String> l = new ArrayList<>(); for (int k = 0; k < a.length(); k++) { l.add(new File(t.store, a.getJSONObject(k).getString("f")).getPath()); l.add(new File(t.music, a.getJSONObject(k).getString("t")).getPath()); }
 				TidyScan.tell(act, l); return r.toString();
@@ -289,7 +289,22 @@ final class Web extends WebViewClient {
 				TidyScan.Lists keep = TidyScan.lists(act); java.util.Map<String, String> went = new java.util.HashMap<>(); List<JSONObject> notes = t.notes();
 				JSONObject r = t.undo(this::tidyAt);
 				for (JSONObject o : notes) if (o.optInt("s") == 1 && new File(t.store, o.optString("f")).isFile() && !new File(t.store, o.optString("t")).isFile()) went.put(o.optString("t"), o.optString("f"));
-				TidyScan.note(act, keep, went); TidyScan.tell(act, l); return r.toString();
+				TidyScan.note(act, keep, went); if (!r.optString("place").isEmpty()) setPlace(r.getString("place")); TidyScan.tell(act, l); return r.toString();
+			}
+			case "dirs": {   // the folders right inside one, with how many songs each holds
+				needFiles(); if (arg.isEmpty() || songsIn == null) songsIn = Folders.count(Environment.getExternalStorageDirectory());
+				return Folders.list(Environment.getExternalStorageDirectory(), arg, songsIn).toString();
+			}
+			case "dirCount": {
+				needFiles(); songsIn = Folders.count(Environment.getExternalStorageDirectory()); JSONArray a = new JSONArray(arg); JSONObject o = new JSONObject();
+				for (int k = 0; k < a.length(); k++) { Integer n = songsIn.get(a.getString(k)); o.put(a.getString(k), n == null ? 0 : n); }
+				return o.toString();
+			}
+			case "mkdir": needFiles(); return JSONObject.quote(Folders.make(Environment.getExternalStorageDirectory(), new JSONObject(arg).getString("p"), new JSONObject(arg).getString("name")));
+			case "setPlace": {
+				needFiles(); JSONObject a = new JSONObject(arg); String old = Music.place, to = Folders.usable(Environment.getExternalStorageDirectory(), a.getString("p"));
+				if (a.optBoolean("move")) TidyScan.tidy(act).notePlace(old);
+				setPlace(to); return "true";
 			}
 			case "tidyEmpty": needFiles(); return String.valueOf(TidyScan.tidy(act).removeEmpty(new JSONArray(arg)));
 			case "tidyDelete": {
@@ -336,6 +351,8 @@ final class Web extends WebViewClient {
 		throw new Exception("모르는 요청이에요: " + what);
 	}
 
+	Map<String, Integer> songsIn;
+	void setPlace(String p) { App.prefs(act).edit().putString("place", p).commit(); Music.place = p; }
 	void needFiles() throws Exception { if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) throw new Exception("먼저 설정에서 「모든 파일 접근」을 허용해 주세요"); }
 	void tidyAt(int done, int total) { if (done % 10 == 0 || done == total) act.event("tidy", "{\"done\":" + done + ",\"total\":" + total + "}"); }
 

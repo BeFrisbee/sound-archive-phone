@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  * The note: {at, moved: {new place: 1}, lists: {list id: [place, ...]}}; places are paths from the shared storage.
  */
 final class ListKeep {
-	private static final Pattern PLACE = Pattern.compile("(?:^|/)((?:Music|Download)/.+)$");
+	private static final Pattern PLACE = Pattern.compile("^(?:/storage/emulated/\\d+/|/?primary[:/]/?)(.+)$");
 	static String place(String path) { Matcher m = PLACE.matcher(path.replace("//", "/")); return m.find() ? m.group(1) : path; }
 
 	/** lists: [{id, items: [song id]}] as Poweramp has them now; moves: old place → new place. A note not used yet is carried on. */

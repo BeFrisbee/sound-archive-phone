@@ -17,10 +17,14 @@ import java.util.Map;
 
 /** What the phone's own songs say about themselves (title, album, artist, length), for matching them with the PC's. */
 final class TidyScan {
-	static Tidy tidy(Context c) { return new Tidy(Environment.getExternalStorageDirectory(), new File(c.getFilesDir(), "tidy.log")); }
+	static Tidy tidy(Context c) { return tidy(c, new JSONArray()); }
+	static Tidy tidy(Context c, JSONArray sources) {
+		List<String> l = new java.util.ArrayList<>(); for (int k = 0; k < sources.length(); k++) l.add(sources.optString(k));
+		return new Tidy(Environment.getExternalStorageDirectory(), Music.root(), l, new File(c.getFilesDir(), "tidy.log"));
+	}
 
-	static JSONArray scan(Context c, Tidy.Progress p) throws Exception {
-		Tidy t = tidy(c); List<File> files = t.songs(); Map<String, JSONObject> known = new HashMap<>();
+	static JSONArray scan(Context c, JSONArray sources, Tidy.Progress p) throws Exception {
+		Tidy t = tidy(c, sources); List<File> files = t.songs(); Map<String, JSONObject> known = new HashMap<>();
 		try (Cursor q = c.getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, new String[]{MediaStore.Audio.Media.DATA, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.TRACK, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.SIZE}, null, null, null)) {
 			while (q != null && q.moveToNext()) known.put(q.getString(0), new JSONObject().put("t", or(q.getString(1))).put("al", or(q.getString(2))).put("ar", or(q.getString(3))).put("no", q.getInt(4) % 1000).put("d", q.getLong(5)).put("z", q.getLong(6)));
 		} catch (Exception ignored) {}
