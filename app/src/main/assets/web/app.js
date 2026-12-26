@@ -88,12 +88,14 @@ let infoNow = null;   // good for one drawing of the screen, which may ask many 
 function info(){ try{ if (SA){ if (!infoNow){ infoNow = JSON.parse(SA.info()); queueMicrotask(() => { infoNow = null; }); } return {...infoNow}; } return {configured: true, host: 'test', pc: 'TEST-PC', version: 0, pa: false, storage: true, notif: true, metered: false, wifiOnly: true, warnData: true, ahead: true, gapless: true, xfade: 0, xfadeAlbum: false, autoSync: false, pending: 0}; }catch{ return {}; } }
 
 /* ---------- the library ---------- */
+let listN = 0;   // goes up when the lists of albums may look different
 let lib = null, libFrom = '', libWhy = '', tracks = new Map(), albumsByKey = new Map(), tree = null, local = new Set(), libLoading = false;
 const coverUrl = a => a ? `/cover?k=${encodeURIComponent(a.k)}&v=${encodeURIComponent(a.cv || '')}` : '';
-const cvHtml = (a, cls = '') => `<span class="cv ${cls}">${a ? `<img src="${coverUrl(a)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ''}</span>`;
+// small covers for the lists: 1 for the rows, 2 for tiles
+const cvHtml = (a, cls = '', s = 1) => `<span class="cv ${cls}">${a ? `<img src="${coverUrl(a)}&s=${s}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ''}</span>`;
 const fileTitle = k => k.slice(k.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '').replace(/^\s*(\d{1,2}[-.]\s*)?\d{1,3}\s*[.\-_)]?\s+/, '');
 
-function buildLib(j){ dataN++;
+function buildLib(j){ dataN++; listN++;
   lib = j; tracks = new Map(); albumsByKey = new Map();
   for (const a of lib.albums){
     a.path = a.k ? a.k.split('/') : [];
@@ -132,7 +134,7 @@ function ratedKeys(al){
   const out = Object.keys(bag).filter(k => bag[k] > 0 && (al ? albumsByKey.has(k) && !albumsByKey.get(k).l : tracks.has(k) && !isEx(k)));
   return out.sort((x, y) => bag[y] - bag[x] || (pos.get(x) ?? 1e9) - (pos.get(y) ?? 1e9) || x.localeCompare(y, 'ja', {numeric: true, sensitivity: 'base'}));
 }
-function applyOp(o){ dataN++;
+function applyOp(o){ dataN++; libKey = '';
   const L = id => lib.lists.find(x => x.id === id || x.tmp && id === 'tmp:' + x.tmp);
   if (o.t === 'order'){ const keys = ratedKeys(o.a); putNextTo(keys, o.k, o.ref, o.after); if (o.a) lib.aord = keys; else lib.ord = keys; return; }
   if (o.t === 'listMove'){ const l = L(o.id); if (l) putNextTo(l.items, o.k, o.ref, o.after); return; }
@@ -149,23 +151,24 @@ async function loadPending(){ try{ pendingOps = SA ? (await run('pending')) : []
 let localRaw = [];
 async function loadLocal(){ let l = []; try{ l = SA ? (await run('local')) : []; }catch{} if (local.size && l.length === localRaw.length && l.every((k, n) => k === localRaw[n])) return; localRaw = l; setLocal(); }
 // the phone sees no difference between big and small letters in names, so a song counts as here even when only those differ
-function setLocal(){ dataN++; if (!lib){ local = new Set(localRaw); return; } let low; local = new Set(localRaw.map(k => tracks.has(k) ? k : (low ||= new Map([...tracks.keys()].map(x => [x.toLowerCase(), x]))).get(k.toLowerCase()) || k)); }
+function setLocal(){ dataN++; listN++; if (!lib){ local = new Set(localRaw); return; } let low; local = new Set(localRaw.map(k => tracks.has(k) ? k : (low ||= new Map([...tracks.keys()].map(x => [x.toLowerCase(), x]))).get(k.toLowerCase()) || k)); }
 
 let fingers = 0;
 ['touchstart', 'touchend', 'touchcancel'].forEach(t => document.addEventListener(t, e => { fingers = e.touches.length; }, {capture: true, passive: true}));
+let libKey = '';   // the library as it last came, without its time
 let tagsT = 0, tagsMs = 6000, tagsWas = -1;
 async function loadLibrary(quiet){
   if (libLoading) return; libLoading = true;
-  const t0 = Date.now();
+  const t0 = Date.now(); let same = false; const was = libFrom;
   try{
-    const r = await fetch('/pc/library');
-    const j = await r.json();
+    const r = await fetch('/pc/library'), text = await r.text(), key = r.ok ? text.replace(/"at":\d+,/, '') : '';
+    same = !!lib && r.ok && key === libKey && !justNow.some(o => o.at >= t0); const j = same ? lib : JSON.parse(text);
     if (!r.ok){ libFrom = 'none'; libWhy = j.error || '보관함을 불러오지 못했어요'; }
     else {
       libFrom = r.headers.get('X-From') || 'pc'; libWhy = decodeURIComponent(r.headers.get('X-Why') || '');
-      await loadPending(); buildLib(j);
+      if (!same){ await loadPending(); buildLib(j); libKey = pendingOps.length ? '' : key; }
       // changed here while the PC was answering: its answer may not have them yet
-      justNow = justNow.filter(o => o.at >= t0); for (const o of justNow) if (o.t !== 'listNew' || !lib.lists.some(l => l.name === o.name)) applyOp(o);
+      justNow = justNow.filter(o => o.at >= t0); if (!same) for (const o of justNow) if (o.t !== 'listNew' || !lib.lists.some(l => l.name === o.name)) applyOp(o);
       if (libFrom === 'pc') lib.loadedAt = Date.now();
       // the PC is still reading tags: ask again soon, more and more rarely when nothing comes of it (some files have none that can be read)
       clearTimeout(tagsT); if (libFrom === 'pc' && j.tagsLeft > 0){ tagsMs = j.tagsLeft === tagsWas ? Math.min(tagsMs * 2, 600000) : 6000; tagsWas = j.tagsLeft; tagsT = setTimeout(() => { if (!document.hidden) loadLibrary(true); }, tagsMs); }
@@ -173,8 +176,17 @@ async function loadLibrary(quiet){
   }catch(e){ libFrom = 'none'; libWhy = e.message; }
   libLoading = false;
   while (fingers || dnd || pz) await new Promise(r => setTimeout(r, 120));   // a redraw under a finger would cut the swipe short
-  if (!quiet || lib) render();
+  if (same && (was === libFrom || !was && libFrom === 'pc')){ paintStatus(); if (here().v === 'album') needTags(here().k); return; }   // nothing on the screen would change but the word at the top
+  if (!quiet || lib){ const y = scrollY; render(); if (y && scrollY !== y) scrollTo(0, y); }
+  warm();
 }
+// the names put in order while nothing is asked of the phone, so the first long list opens at once
+function warm(){ setTimeout(() => { if (lib && !fingers) placeAll(lib.albums.flatMap(a => [a.l ? a.t + ' 개별곡' : a.t, ...a.path])); }, 1200); }
+// the list kept from last time, shown while the PC is being asked
+async function loadKept(){
+  try{ const r = await fetch('/pc/library?kept=1'); if (!r.ok || lib) return; const text = await r.text(), j = JSON.parse(text); await loadPending(); buildLib(j); libKey = pendingOps.length ? '' : text.replace(/"at":\d+,/, ''); render(); warm(); }catch{}
+}
+function paintStatus(){ if (here().v === 'home'){ const b = $('#view .hd1 .st'); if (b){ const d = document.createElement('div'); d.innerHTML = stHtml(); b.replaceWith(d.firstElementChild); } } else if (tab === 'set') render(); }
 
 // a change on the phone: shown at once, sent to the PC (kept until it arrives)
 let justNow = [];
@@ -251,13 +263,15 @@ function lift(){
   if (['lib', 'folder'].includes(here().v)) here().page = {g, of: pageOf()};   // a long list is kept, to be there at once on the way back
   return g;
 }
-const pageOf = () => [dataN, libFrom, levelOf(here().mode || (here().v === 'lib' ? pref('libMode', 'folders') : 'folders')), here().mode, innerWidth, JSON.stringify(sortF())].join('|');
+const pageOf = () => [['plays', 'rating'].includes(sortF().by) ? dataN : listN, libFrom, levelOf(here().mode || (here().v === 'lib' ? pref('libMode', 'folders') : 'folders')), here().mode, innerWidth, JSON.stringify(sortF())].join('|');
 // the screen come back to: the kept list if nothing has changed since, else drawn anew
+let entering = false;   // drawing a screen that is being moved to, from its top
+function renderTop(){ entering = true; try{ render(); } finally { entering = false; } scrollTo(0, 0); }
 function arrive(){
   const v = here(), k = v.page; v.page = null;
-  if (!k || k.of !== pageOf()) render();
+  if (!k || k.of !== pageOf()){ entering = true; try{ render(); } finally { entering = false; } }
   else { const g = k.g; g.leaving?.cancel(); if (ghost === g) ghost = null; for (const c of g.lifted.fixed) c.style.translate = ''; g.classList.remove('ghost'); g.style.transform = g.style.opacity = ''; $('#view').replaceWith(g); g.id = 'view';
-    g.querySelectorAll('[data-play]').forEach(e => e.classList.toggle('now', e.dataset.play === nowKey())); $('#mvbar').hidden = true; paintTabs(); }
+    g.querySelectorAll('[data-play]').forEach(e => e.classList.toggle('now', e.dataset.play === nowKey())); $('#mvbar').hidden = true; paintTabs(); if (g.querySelector('.lay')) coversAhead(g.querySelector('.lay')); }
   scrollTo(0, v.y || 0);
 }
 function putBack(g){ $('#view').remove(); g.classList.remove('ghost'); g.id = 'view'; g.style.transform = g.style.opacity = ''; for (const c of g.lifted.fixed) c.style.translate = ''; scrollTo(0, g.lifted.y); ghost = null; }
@@ -272,7 +286,7 @@ function move(kind, change){
   else if (kind === 'back'){ gone(g, {}, {transform: 'translate3d(16%,0,0) scale(.88)'}, 200); n.animate([{opacity: 0}, {opacity: 1}], {duration: 220, delay: 50, easing: 'ease-out', fill: 'backwards'}); }
   else { gone(g, {}, {}, 100); n.animate([{opacity: 0}, {opacity: 1}], {duration: 170, delay: 20, easing: 'ease-out', fill: 'backwards'}); }
 }
-function go(view){ here().y = scrollY; move('in', () => { stacks[tab].push(view); render(); scrollTo(0, 0); }); }
+function go(view){ here().y = scrollY; move('in', () => { stacks[tab].push(view); renderTop(); }); }
 function goTab(t){
   if (npOpen) closeNp();
   closeLy();
@@ -348,7 +362,11 @@ function render(){
   const fn = VIEWS[v.v] || VIEWS.home, q = document.activeElement?.id === 'q' ? document.activeElement.selectionStart : null;
   el.className = 'v-' + v.v;
   const typed = ['#f-host', '#f-code'].map(s => [s, $(s)?.value]);   // coming back from looking up the code must not empty the form
-  el.innerHTML = fn(v);
+  const old = rest; rest = null; cutting = entering && !((v.y || 0) > 150);
+  const html = fn(v); cutting = false;
+  if (old && !el.contains(old.box)){ if (rest){ const r = rest; rest = old; fillLay(true); rest = r; } else rest = old; }   // the list of the screen being left is kept, so it is finished too
+  el.innerHTML = html; if (rest && rest !== old){ const r = rest; r.box = el.querySelector('.lay'); setTimeout(() => { if (rest === r) fillLay(); }, 340); }
+  { const l = el.querySelector('.lay'); if (l && (rest || l.childElementCount > 24)) coversAhead(l); }
   for (const [s, x] of typed) if (x != null && $(s)) $(s).value = x;
   if (q != null && $('#q')){ $('#q').focus(); $('#q').setSelectionRange(q, q); }   // redrawn while typing: the keyboard stays
   if (v.v === 'home') pagerHome();
@@ -374,6 +392,10 @@ const noLib = () => {
   if (!info().configured) return `<p class="empty">PC와 아직 연결되지 않았어요.<br>설정에서 PC 주소와 연결 코드를 넣어 주세요.<br><br><button class="btn p" data-act="tab:set">설정 열기</button></p>`;
   return `<p class="empty">${esc(libWhy || 'PC에 연결할 수 없어요.')}<br><br><button class="btn" data-act="reload">다시 시도</button></p>`;
 };
+function stHtml(){
+  const st = libFrom === 'pc' ? ['on', '<u></u>PC 연결됨'] : libFrom === 'cache' ? ['off', ic('off') + '오프라인'] : libLoading || !libFrom ? ['', '연결하는 중…'] : ['off', ic('off') + '연결 안 됨'];
+  return `<button class="st ${st[0]}" data-act="${libFrom === 'pc' || !info().configured ? 'tab:set' : 'reload'}">${st[1]}</button>`;
+}
 const offlineNote = () => libFrom === 'cache' ? `<p class="offline">${ic('off')}PC에 연결되지 않았어요. 폰에 받은 곡만 들을 수 있어요.</p>` : '';
 
 /* ---------- home ---------- */
@@ -397,15 +419,15 @@ function agoText(day){
   return d <= 0 ? '오늘' : d === 1 ? '어제' : d < 7 ? d + '일 전' : d < 14 ? '지난주' : Math.floor(d / 7) + '주 전';
 }
 const VIEWS = {};
-const albCard = (a, sub) => `<button class="card${away(...a.tracks)}" data-album="${esc(a.k)}"><span class="cw">${cvHtml(a)}</span><b class="one">${esc(a.l ? a.t + ' 개별곡' : a.t)}</b><span class="one">${cloud(...a.tracks)}${esc(sub)}</span></button>`;
+const albCard = (a, sub) => `<button class="card${away(...a.tracks)}" data-album="${esc(a.k)}"><span class="cw">${cvHtml(a, '', 2)}</span><b class="one">${esc(a.l ? a.t + ' 개별곡' : a.t)}</b><span class="one">${cloud(...a.tracks)}${esc(sub)}</span></button>`;
 VIEWS.home = () => {
-  const off = libFrom === 'cache', st = libFrom === 'pc' ? ['on', '<u></u>PC 연결됨'] : off ? ['off', ic('off') + '오프라인'] : libLoading || !libFrom ? ['', '연결하는 중…'] : ['off', ic('off') + '연결 안 됨'];
-  let h = `<div class="hd1"><img src="web/icon.png" alt=""><h1><b>Sound</b> Archive</h1><button class="st ${st[0]}" data-act="${libFrom === 'pc' || !info().configured ? 'tab:set' : 'reload'}">${st[1]}</button></div>`;
+  const off = libFrom === 'cache';
+  let h = `<div class="hd1"><img src="web/icon.png" alt=""><h1><b>Sound</b> Archive</h1>${stHtml()}</div>`;
   if (!lib) return h + noLib();
   today = lib.today && tracks.get(lib.today) || null;
   if (off) h += `<p class="note">${local.size ? `폰에 있는 ${local.size}곡을 들을 수 있어요.` : '폰에 받아 둔 곡이 없어요. PC에 연결되면 앨범을 폰에 받을 수 있어요.'}</p>`;
   if (today){ const v = rating(today.k), done = v > 0 || isEx(today.k);
-    h += `<div class="today${done ? ' done' : ''}${away(today)}" role="button" data-play="${esc(today.k)}" data-ctx="album" data-long="track">${cvHtml(today.a)}<div class="tx"><small>오늘의 곡${done ? ' · 평가 완료' : ''}</small><b class="one">${esc(today.t)}</b><span class="s one">${esc([today.ar, today.a.t].filter(Boolean).join(' · '))}</span>${isEx(today.k) ? '' : starHtml(v, 's-day', 't:' + today.k)}</div><span class="pc" id="today-pp">${icf(todayOn() ? 'pause' : 'play')}</span></div>`; }
+    h += `<div class="today${done ? ' done' : ''}${away(today)}" role="button" data-play="${esc(today.k)}" data-ctx="album" data-long="track">${cvHtml(today.a, '', 2)}<div class="tx"><small>오늘의 곡${done ? ' · 평가 완료' : ''}</small><b class="one">${esc(today.t)}</b><span class="s one">${esc([today.ar, today.a.t].filter(Boolean).join(' · '))}</span>${isEx(today.k) ? '' : starHtml(v, 's-day', 't:' + today.k)}</div><span class="pc" id="today-pp">${icf(todayOn() ? 'pause' : 'play')}</span></div>`; }
   h += `<div class="qa"><button data-act="queue">${ic('queue')}<p><b>재생 큐</b><span id="qa-n">${qaText()}</span></p></button><button data-act="tab:lists">${ic('list')}<p><b>재생목록</b><span>${lib.lists.length ? lib.lists.length + '개' : '아직 없음'}</span></p></button></div>`;
   const rec = recentAlbums(20);
   if (rec.length) h += `<div class="sec"><b>최근 들은 앨범</b></div><div class="car">${rec.map(([a, d]) => albCard(a, a.ar || agoText(d))).join('')}</div>`;
@@ -481,10 +503,20 @@ const slideIn = (sel, dir) => document.querySelector(sel)?.animate([{transform: 
 const SORTF = [['name', '이름'], ['artist', '아티스트'], ['year', '연도'], ['rating', '별점'], ['plays', '많이 들은'], ['added', '추가한 날짜']];
 const SORTT = [['no', '트랙 번호'], ['title', '제목'], ['file', '파일 이름'], ['artist', '아티스트'], ['rating', '별점'], ['plays', '많이 들은'], ['dur', '길이']];
 const sortF = () => ({by: 'name', up: false, first: false, ...pref('sortF', {})}), sortT = a => ({by: 'no', up: false, ...pref('sortT', {})?.[a.k]});
-const byText = (x, y) => String(x).localeCompare(String(y), 'ko', {numeric: true, sensitivity: 'base'});
+const coll = new Intl.Collator('ko', {numeric: true, sensitivity: 'base'});
+/* Comparing names the proper way is slow, so each name is given its place among all names once, and the places are compared from then on. */
+let places = new Map();
+function placeAll(names){
+  if (names.every(n => places.has(n))) return;
+  if (places.size > 20000) places = new Map();
+  const l = [...new Set([...places.keys(), ...names])].sort(coll.compare); let at = 0;
+  l.forEach((n, i) => { if (i && coll.compare(l[i - 1], n)) at++; places.set(n, at); });
+}
+const byText = (x, y) => places.get(x) - places.get(y);
 // val: a text, or a number whose larger values come first
 function sorted(list, val, name, up){
-  const none = v => v == null || v === '' || v === 0, l = list.map(x => [x, val(x), name(x)]);
+  const none = v => v == null || v === '' || v === 0, l = list.map(x => { const v = val(x); return [x, typeof v === 'number' || v == null ? v : String(v), String(name(x))]; });
+  placeAll(l.flatMap(([, v, n]) => typeof v === 'string' ? [v, n] : [n]));
   return l.sort(([, a, m], [, b, n]) => none(a) || none(b) ? none(a) - none(b) || byText(m, n) : (typeof a === 'number' ? b - a : byText(a, b)) * (up ? -1 : 1) || byText(m, n)).map(x => x[0]);
 }
 const plays = a => a.tracks.reduce((s, t) => s + (lib.total[t.k] || 0), 0);
@@ -521,7 +553,7 @@ function sortSheet(a){
     if (d.sb === 'added' && noDay) return toast('PC 앱을 1.39.4로 업데이트하고 연결하면 쓸 수 있어요', 4000);
     if (d.sb) now.by = d.sb; else if (d.sd) now.up = d.sd === '1'; else now.first = !now.first;
     if (a){ const all = {...pref('sortT', {})}; if (now.by === 'no' && !now.up) delete all[a.k]; else all[a.k] = {by: now.by, up: now.up}; setPref('sortT', all); } else setPref('sortF', now);
-    render(); scrollTo(0, a ? scrollY : 0); const s = $('#sheet');
+    if (a) render(); else { here().y = 0; renderTop(); } const s = $('#sheet');
     s.querySelectorAll('[data-sb]').forEach(x => x.classList.toggle('on', x.dataset.sb === now.by)); s.querySelectorAll('[data-sd]').forEach(x => { const y = (x.dataset.sd === '1') === !!now.up; x.classList.toggle('on', y); x.setAttribute('aria-pressed', y); }); s.querySelector('.tg')?.classList.toggle('on', !!now.first); };
 }
 
@@ -564,9 +596,31 @@ function folderSub(as){
   const al = as.filter(a => !a.l), on = al.filter(a => a.tracks.some(t => local.has(t.k))).length, all = al.length && as.every(a => allHere(a.tracks));
   return (al.length ? `앨범 ${al.length}장` : `개별곡 ${as.reduce((s, a) => s + a.tracks.length, 0)}곡`) + (all ? ' · 모두 폰에 있음' : on ? ` · ${on}장 폰에 있음` : '');
 }
+/* A long list is drawn in parts: what fits on the first screens at once, the rest a moment later in small pieces, so opening it does not stop the picture. */
+let cutting = false, rest = null; const FIRST = 36, PIECE = 48;
+const layRow = lv => lv < 3 ? [48, 62, 106][lv] : ((innerWidth - (lv === 3 ? 62 : 56)) / (lv === 3 ? 4 : 3) + (lv === 3 ? 57 : 61)) / (lv === 3 ? 4 : 3);   // height for each item
 function layHtml(items, mode){
-  const lv = levelOf(mode);
-  return `<div class="lay l${lv}" data-lay="${mode}">${items.map(x => `<button class="it${x.cls || ''}" data-key="${esc(x.key)}" ${x.attr}>${cvHtml(x.a)}<b class="t one">${esc(x.t)}</b><span class="s one">${x.cl}${esc(lv > 2 && x.vt ? x.vt : x.s)}</span><small class="m">${x.m}</small><span class="k">${lv < 3 && x.v ? `<span class="vl">${x.v}</span>` : ''}${x.dir ? `<i class="ch">${ic('right')}</i>` : ''}</span></button>`).join('')}</div>`;
+  const lv = levelOf(mode), cut = cutting && items.length > FIRST + PIECE; if (cut) rest = {items: items.slice(FIRST), lv};
+  return `<div class="lay l${lv}" data-lay="${mode}">${itHtml(cut ? items.slice(0, FIRST) : items, lv)}${cut ? `<i class="lfill" style="height:${Math.round((items.length - FIRST) * layRow(lv))}px"></i>` : ''}</div>`;
+}
+function fillLay(all){
+  const r = rest; if (!r) return; r.box ||= $('#view .lay'); const f = r.box?.querySelector('.lfill'); if (!f){ rest = null; return; }
+  const l = r.items.splice(0, all ? r.items.length : PIECE); f.insertAdjacentHTML('beforebegin', itHtml(l, r.lv));
+  if (r.items.length){ f.style.height = Math.round(r.items.length * layRow(r.lv)) + 'px'; setTimeout(() => { if (rest === r) fillLay(); }, 12); } else { f.remove(); rest = null; }
+}
+// the covers further down are fetched a few at a time while the list is at rest, so that scrolling only has to draw them; not on mobile data
+let coversRun = 0, rolledAt = 0; addEventListener('scroll', () => { rolledAt = Date.now(); }, {passive: true});
+async function coversAhead(box){
+  const run = ++coversRun, nap = ms => new Promise(r => setTimeout(r, ms)); await nap(900);
+  while (run === coversRun && box?.isConnected && box.closest('#view') && libFrom === 'pc' && !document.hidden && !info().metered){
+    if (fingers || npOpen || lyOpen || Date.now() - rolledAt < 400){ await nap(300); continue; }
+    const l = [...box.querySelectorAll('img[loading=lazy]')].slice(0, 4); if (!l.length) return;
+    await Promise.race([Promise.all(l.map(i => new Promise(r => { i.addEventListener('load', r, {once: true}); i.addEventListener('error', r, {once: true}); i.loading = 'eager'; if (i.complete) r(); }))), nap(4000)]);
+    await nap(30);
+  }
+}
+function itHtml(items, lv){
+  return items.map(x => `<button class="it${x.cls || ''}" data-key="${esc(x.key)}" ${x.attr}>${cvHtml(x.a, '', lv > 1 ? 2 : 1)}<b class="t one">${esc(x.t)}</b><span class="s one">${x.cl}${esc(lv > 2 && x.vt ? x.vt : x.s)}</span><small class="m">${x.m}</small><span class="k">${lv < 3 && x.v ? `<span class="vl">${x.v}</span>` : ''}${x.dir ? `<i class="ch">${ic('right')}</i>` : ''}</span></button>`).join('');
 }
 VIEWS.folder = v => {
   const n = lib && nodeAt(v.path);
@@ -609,7 +663,7 @@ function pzFrame(){
   if (pz) pzPaint(Math.max(0, Math.min(1, pz.dir * q)));
 }
 // lays the list out the new way at once and holds everything that can be seen where it was; pzPaint then moves it over
-function pzStart(lv, dir){
+function pzStart(lv, dir){ fillLay(true);
   const view = $('#view'), lay = view.querySelector('.lay'); if (!lay) return;
   const items = [...lay.children], cvs = items.map(x => x.firstElementChild), rect = x => x.getBoundingClientRect(), vh = innerHeight, seen = (r, m = 60) => r.bottom > -m && r.top < vh + m;
   const sibs = [...view.children].filter(x => x !== lay), sa = sibs.map(rect), a = cvs.map(rect), y0 = scrollY, was = lay.className, from = levelOf(pinch.mode);
@@ -765,7 +819,7 @@ document.addEventListener('touchend', e => {
 }, {passive: true});
 document.addEventListener('touchcancel', () => { if (sb && !sb.done){ if (sb.on) sbStay(sb, 160); else sb = null; } }, {passive: true});
 function switchMode(mode, dir){
-  setPref('libMode', mode); here().mode = mode; render(); scrollTo(0, 0);
+  setPref('libMode', mode); here().mode = mode; renderTop();
   const lay = document.querySelector('#view .lay, #view .empty');
   if (lay && dir) lay.animate([{transform: `translateX(${dir * 36}%)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: 260, easing: 'cubic-bezier(.2,.75,.25,1)'});
 }
@@ -794,7 +848,7 @@ VIEWS.album = v => {
   const upName = a.path.length > 1 ? a.path[a.path.length - 2] : '보관함';
   const discs = sortT(a).by === 'no' ? [...new Set(a.tracks.map(t => t.disc || 1))].sort((x, y) => x - y) : [];   // in any other order the discs are mixed
   if (discs.length && !discs.includes(v.disc)) v.disc = a.tracks.find(t => t.k === nowKey())?.disc || discs[0];
-  return backLink(stacks[tab].length > 1 ? upName : '뒤로', icb('albumMenu', 'more', '앨범 메뉴')) + `<div class="alb">${cvHtml(a)}<div><h2>${esc(a.l ? a.t + ' 개별곡' : a.t)}</h2><p>${esc([a.ar, a.y, a.tracks.length + '곡'].filter(Boolean).join(' · '))}</p>
+  return backLink(stacks[tab].length > 1 ? upName : '뒤로', icb('albumMenu', 'more', '앨범 메뉴')) + `<div class="alb">${cvHtml(a, '', 2)}<div><h2>${esc(a.l ? a.t + ' 개별곡' : a.t)}</h2><p>${esc([a.ar, a.y, a.tracks.length + '곡'].filter(Boolean).join(' · '))}</p>
     ${a.l ? '' : starHtml(albumRating(a.k), 's-alb', 'a:' + a.k)}${avg ? `<small>곡 평균 ${avg.toFixed(1)}점</small>` : ''}</div></div>
     <div class="acts">${icb('shuffleAlbum', 'shuffle', '셔플')}${n === a.tracks.length ? `<button class="ico" data-act="delAlbum" aria-label="폰에 있음">${have}</button>` : icb('getAlbum', 'save', '폰에 받기')}${icb('queueAlbum', 'plus', '큐에 넣기')}${sortTBtn(a)}<span class="one">${n && n < a.tracks.length ? `${n}곡 폰에 있음` : ''}</span>${playBtn('playAlbum')}</div>`
     + (discs.length > 1 ? `<div class="tabs dc">${discs.map(d => `<button data-disc="${d}" class="${d === v.disc ? 'on' : ''}">Disc ${d}</button>`).join('')}</div>` : '')
@@ -863,7 +917,7 @@ const xfText = n => n ? n + '초' : '끔';
 document.addEventListener('input', e => { if (e.target.id !== 'xf') return; const n = +e.target.value; e.target.style.setProperty('--v', n / 12 * 100 + '%'); $('#xf-v').textContent = xfText(n); });
 document.addEventListener('change', e => { if (e.target.id !== 'xf') return; const n = +e.target.value; SA?.setXfade(n); const b = $('[data-flag="xfadeAlbum"]'); if (b) b.disabled = !n; });
 const SETP = [
-  [['pc', 'PC 연결', 'sPc', I => I.configured ? `${I.pc || 'PC'} · ${libFrom === 'pc' ? '연결됨' : '연결 안 됨'}` : '아직 연결하지 않았어요']],
+  [['pc', 'PC 연결', 'sPc', I => I.configured ? `${I.pc || 'PC'} · ${libFrom === 'pc' ? '연결됨' : libFrom ? '연결 안 됨' : '연결하는 중'}` : '아직 연결하지 않았어요']],
   [['play', '재생', 'sPlay', I => `갭리스 ${I.gapless ? '켬' : '끔'} · 크로스페이드 ${xfText(I.xfade)}`], ['data', '데이터와 받기', 'sData', I => I.wifiOnly ? '와이파이에서만 받기' : '모바일 데이터로도 받기'], ['phone', '폰의 음악', 'sPhone', () => `${local.size}곡 · ${rootOf()} 폴더`]],
   [['pa', 'Poweramp 동기화', 'sSync', I => !I.pa ? '폰에 Poweramp가 없어요' : syncBusy ? '동기화하는 중…' : I.lastSync ? whenText(I.lastSync) + '에 마쳤어요' : '아직 한 적이 없어요']],
   [['look', '화면', 'sLook', () => `배경과 글꼴 · ${FONTS.find(f => f[0] === fontNow())[1]}`], ['app', '앱 정보', 'sApp', I => upd ? `새 버전 ${upd.number}이 있어요` : `버전 ${I.version}`]],
@@ -1654,7 +1708,7 @@ document.addEventListener('click', e => {
   const pk = t.closest('[data-pick]'); if (pk){ const [k, side] = pk.dataset.pick.split('|'); syncPick[k] = side; conflictSheet(); return; }
   const sp = t.closest('[data-setp]'); if (sp) return go({v: 'setp', p: sp.dataset.setp});
   const fl = t.closest('[data-flag]'); if (fl){ const I = info(), k = fl.dataset.flag; SA?.setFlag(k, !I[k]); infoNow = null; render(); return; }
-  const md = t.closest('[data-mode]'); if (md){ setPref('libMode', md.dataset.mode); here().mode = md.dataset.mode; render(); return; }
+  const md = t.closest('[data-mode]'); if (md){ setPref('libMode', md.dataset.mode); here().mode = md.dataset.mode; if (scrollY > 150) render(); else renderTop(); return; }
   const pr = t.closest('[data-per]'); if (pr) return pickPer(pr.dataset.per);
   const rk = t.closest('[data-rank]'); if (rk) return pickRank(+rk.dataset.rank);
   const dc = t.closest('[data-disc]'); if (dc){ here().disc = +dc.dataset.disc; render(); return; }
@@ -1672,7 +1726,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id
 const FONTS = [['pretendard', 'Pretendard', '"Pretendard Variable",system-ui,sans-serif'], ['suit', 'SUIT', '"SUIT Variable",system-ui,sans-serif'],
   ['noto', '본고딕 (Noto Sans)', '"Noto Sans KR Variable",system-ui,sans-serif'], ['gowun', '고운돋움', '"Gowun Dodum",system-ui,sans-serif'], ['system', '폰 기본 글꼴', 'system-ui,sans-serif']];
 const fontNow = () => FONTS.some(f => f[0] === pref('font', 'pretendard')) ? pref('font', 'pretendard') : 'pretendard';
-function applyFont(){ document.documentElement.style.setProperty('--font', FONTS.find(f => f[0] === fontNow())[2]); }
+function fontCss(id){ if (!['noto', 'gowun'].includes(id) || $('#fcss-' + id)) return; const l = document.createElement('link'); l.id = 'fcss-' + id; l.rel = 'stylesheet'; l.href = `web/fonts/${id}.css`; document.head.append(l); }   // read only when used
+function applyFont(){ fontCss(fontNow()); document.documentElement.style.setProperty('--font', FONTS.find(f => f[0] === fontNow())[2]); }
 applyFont();
 // the song title on the player and the lyrics has a face of its own
 const TFONTS = [['same', '앱 글꼴과 같게', ''], ['mincho', '명조', '"T Mincho","T Mincho KR"|700|1.2'], ['kaisei', '장식 명조', '"T Kaisei","T Kaisei KR"|700|1.18'], ['maru', '둥근 글씨', '"T Maru","T Maru KR"|900|1.18'], ['poster', '포스터', '"T Dela","T Dela KR"|400|1.14']];
@@ -1689,6 +1744,7 @@ function titleFontSheet(){
   $('#sheet').onclick = e => { const x = e.target.closest('[data-tf]'); if (!x) return; setPref('titleFont', x.dataset.tf); applyTitleFont(); const y = scrollY; if (here().v === 'setp'){ render(); scrollTo(0, y); } titleFontSheet(); };
 }
 function fontSheet(){
+  fontCss('noto'); fontCss('gowun');
   openSheet(`<h3>글꼴</h3><div class="fontpick">${FONTS.map(f => `<button class="it" data-font="${f[0]}" style="font-family:${f[2]}">${f[0] === fontNow() ? ic('check') : '<span style="width:22px"></span>'}<b>${f[1]}</b><span class="sm">가나다 ABC あいう</span></button>`).join('')}</div>`);
   $('#sheet').onclick = e => { const b = e.target.closest('[data-font]'); if (!b) return; setPref('font', b.dataset.font); applyFont(); closeSheet(); render(); };
 }
@@ -1808,6 +1864,7 @@ window.SA_resume = async () => {
   if (SA){ try{ const I = JSON.parse(SA.info()); SA_insets(I.insetTop || 24, I.insetBottom || 16); if (!I.configured) tab = 'set'; }catch{} }
   render();
   await loadLocal();
+  await loadKept();
   await loadLibrary();
 })();
 

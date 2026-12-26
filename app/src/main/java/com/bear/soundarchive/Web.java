@@ -66,10 +66,10 @@ final class Web extends WebViewClient {
 		try {
 			if (p.equals("/") || p.equals("/index.html")) return asset("web/index.html", "text/html");
 			if (p.startsWith("/web/")) return asset(p.substring(1), mime(p));
-			if (p.equals("/pc/library")) return library();
+			if (p.equals("/pc/library")) return "1".equals(u.getQueryParameter("kept")) ? kept() : library();
 			if (p.equals("/pc/album")) return pc("/album?k=" + enc(u.getQueryParameter("k")), null);
 			if (p.equals("/pc/lyrics")) return lyrics(u.getQueryParameter("k"));
-			if (p.equals("/cover")) return cover(u.getQueryParameter("k"), u.getQueryParameter("v"), "1".equals(u.getQueryParameter("b")));
+			if (p.equals("/cover")) return small(u.getQueryParameter("k"), u.getQueryParameter("v"), u.getQueryParameter("s"), "1".equals(u.getQueryParameter("b")));
 			if (p.equals("/pc/wave")) return wave(u.getQueryParameter("k"));
 		} catch (Exception e) { return json(500, err(Net.why(e))); }
 		return json(404, err("없는 주소예요"));
@@ -124,6 +124,11 @@ final class Web extends WebViewClient {
 		}
 	}
 
+	/** What the PC sent last time, at once: the screen need not wait for the PC to answer. */
+	WebResourceResponse kept() throws Exception {
+		File f = new File(act.getFilesDir(), "library.json"); if (!f.isFile()) return json(404, err("아직 없어요"));
+		return bytes(200, "application/json", App.readFile(f), null);
+	}
 	WebResourceResponse library() { return pc("/library", new File(act.getFilesDir(), "library.json")); }
 
 	WebResourceResponse lyrics(String k) throws Exception {
@@ -148,6 +153,21 @@ final class Web extends WebViewClient {
 		return bytes(200, "application/json", App.readFile(f), null);
 	}
 
+	/** Lists show covers far smaller than they are kept: s=1 for the rows (160 px), s=2 for the tiles (420 px), made once and kept beside the others. */
+	WebResourceResponse small(String k, String v, String s, boolean big) throws Exception {
+		int px = "1".equals(s) ? 160 : "2".equals(s) ? 420 : 0; if (px == 0 || big) return cover(k, v, big);
+		String token = v == null ? "" : v; File f = App.cover(act, k, token + "|s" + px);
+		Map<String, String> h = new HashMap<>(); h.put("Cache-Control", "max-age=31536000");
+		if (f.isFile()) return bytes(200, "image/jpeg", App.readFile(f), h);
+		WebResourceResponse full = cover(k, v, false); File whole = App.cover(act, k, token);
+		if (full.getStatusCode() != 200 || !whole.isFile()) return full;   // a stand-in is not kept
+		try {
+			android.graphics.Bitmap b = Art.read(whole, px); int w = b.getWidth(), t = b.getHeight(); float z = px / (float) Math.min(w, t);
+			if (z < 1) b = android.graphics.Bitmap.createScaledBitmap(b, Math.max(1, Math.round(w * z)), Math.max(1, Math.round(t * z)), true);
+			java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, o);
+			byte[] out = o.toByteArray(); App.writeFile(f, out); return bytes(200, "image/jpeg", out, h);
+		} catch (Exception | OutOfMemoryError e) { return full; }
+	}
 	WebResourceResponse cover(String k, String v, boolean big) throws Exception {
 		String token = v == null ? "" : v;
 		File f = App.cover(act, k, big ? token + "|big" : token);
@@ -188,7 +208,7 @@ final class Web extends WebViewClient {
 						.put("metered", App.metered(act)).put("wifiOnly", p.getBoolean("wifiOnly", true)).put("warnData", p.getBoolean("warnData", true))
 						.put("autoSync", p.getBoolean("autoSync", false)).put("lastSync", p.getLong("lastSync", 0)).put("lastSyncText", p.getString("lastSyncText", ""))
 						.put("ahead", p.getBoolean("ahead", true)).put("gapless", p.getBoolean("gapless", true)).put("soft", p.getBoolean("soft", true)).put("xfade", p.getInt("xfade", 0)).put("xfadeAlbum", p.getBoolean("xfadeAlbum", false))
-						.put("hitches", Hitch.all(act).length()).put("syncWaiting", p.getBoolean("syncWaiting", false)).put("pending", Ops.pending(act).length())
+						.put("hitches", Hitch.count(act)).put("syncWaiting", p.getBoolean("syncWaiting", false)).put("pending", Ops.pending(act).length())
 						.put("root", Music.place).put("insetTop", act.insetTop).put("insetBottom", act.insetBottom);
 			} catch (Exception ignored) {}
 			return o.toString();

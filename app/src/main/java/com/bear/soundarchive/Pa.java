@@ -24,8 +24,11 @@ final class Pa {
 	static final Uri PLAYLISTS = ROOT.buildUpon().appendEncodedPath("playlists").build();
 	static final String[] COLS = {"folder_files._id", "folder_files.name", "folders.path", "rating", "folder_files.total_played_times", "folder_files.played_at"};
 
+	private static volatile long asked; private static volatile boolean there;
 	static boolean installed(Context c) {
-		try { c.getPackageManager().getPackageInfo(PKG, 0); return true; } catch (Exception e) { return false; }
+		long now = android.os.SystemClock.elapsedRealtime(); if (asked > 0 && now - asked < 15000) return there;
+		try { c.getPackageManager().getPackageInfo(PKG, 0); there = true; } catch (Exception e) { there = false; }
+		asked = now; return there;
 	}
 
 	static void askPermission(Context c) {

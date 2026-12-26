@@ -31,9 +31,11 @@ final class Updater {
 		int number; String apkUrl; long size; String notes;
 	}
 
+	private static int version;
 	static int currentVersion(Activity a) {
+		if (version > 0) return version;
 		try {
-			return (int) a.getPackageManager().getPackageInfo(a.getPackageName(), 0).getLongVersionCode();
+			return version = (int) a.getPackageManager().getPackageInfo(a.getPackageName(), 0).getLongVersionCode();
 		} catch (PackageManager.NameNotFoundException e) { return 0; }
 	}
 
