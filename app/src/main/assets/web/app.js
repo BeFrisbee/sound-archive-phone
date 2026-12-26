@@ -139,6 +139,7 @@ function applyOp(o){ dataN++; libKey = '';
   if (o.t === 'order'){ const keys = ratedKeys(o.a); putNextTo(keys, o.k, o.ref, o.after); if (o.a) lib.aord = keys; else lib.ord = keys; return; }
   if (o.t === 'listMove'){ const l = L(o.id); if (l) putNextTo(l.items, o.k, o.ref, o.after); return; }
   if (o.t === 'listCut'){ const l = L(o.id), n = l ? l.items.indexOf(o.k) : -1; if (n >= 0) l.items.splice(n, 1); return; }
+  if (o.t === 'listDel'){ const l = L(o.id); if (l) lib.lists = lib.lists.filter(x => x !== l); return; }
   if (o.t === 'listName'){ const l = L(o.id); if (l) l.name = o.name; return; }
   if (o.t === 'ex'){ o.v ? exSet.add(o.k) : exSet.delete(o.k); return; }
   if (o.t === 'rate'){ const bag = o.a ? lib.ra : lib.rt; if (o.v) bag[o.k] = o.v; else delete bag[o.k]; }
@@ -948,7 +949,7 @@ VIEWS.lists = () => {
   const q = queueNow();
   h += `<div class="rows"><button class="row" data-act="queue"><span class="cv qi">${ic('queue')}</span><p><b>지금 재생 큐</b><span>${q.items.length}곡</span></p></button>`;
   if (!lib) return h + '</div>' + noLib();
-  h += lib.lists.map(l => `<button class="row" data-list="${esc(l.id)}">${cvHtml(l.items.map(k => tracks.get(k)).find(Boolean)?.a)}<p><b class="one">${esc(l.name)}</b><span class="one">${listSub(l)}</span></p><i class="ch">${ic('right')}</i></button>`).join('') + '</div>';
+  h += lib.lists.map(l => `<button class="row" data-list="${esc(l.id)}"${canEdit() ? ' data-long="list"' : ''}>${cvHtml(l.items.map(k => tracks.get(k)).find(Boolean)?.a)}<p><b class="one">${esc(l.name)}</b><span class="one">${listSub(l)}</span></p><i class="ch">${ic('right')}</i></button>`).join('') + '</div>';
   if (!lib.lists.length) h += `<p class="empty">PC에서 만든 재생목록이 여기 나와요.</p>`;
   return h;
 };
@@ -1013,7 +1014,7 @@ const SETV = {
   phone: () => `<div class="card">${goRow('phoneView', '폰에 받은 음악', '', `<em class="v">${local.size}곡</em>`)}${goRow('rootView', '음악 폴더', esc(rootOf()))}${goRow('tidyView', '폰 음악 정리', '원래 폰에 있던 곡을 PC와 같은 폴더로 옮겨요')}</div>`,
   pa: I => syncAlert(I) + (!I.pa ? `<div class="card"><div class="r"><p><b>Poweramp가 없어요</b><span>Poweramp를 설치하면 별점, 들은 횟수, 재생목록을 맞춰요</span></p></div></div>`
     : `<div class="card"><div class="r"><p><b>마지막 동기화</b><span>${I.lastSync ? esc(whenText(I.lastSync) + ' · ' + (I.lastSyncText || '')) : '아직 한 적이 없어요'}</span></p></div>${tgRow('autoSync', '자동으로 동기화하기', '앱을 열 때와 와이파이에서 3시간마다', I.autoSync)}</div><button class="btn p w sy" data-act="syncNow"${syncBusy ? ' disabled' : ''}>${syncBusy ? '동기화하는 중…' : '지금 동기화'}</button>`),
-  look: () => `<div class="card"><button class="r" data-act="ambToggle"><p><b>앰비언트 배경</b><span>앨범 커버 색이 배경에 은은하게 번져요</span></p><span class="tg${pref('ambient', true) ? ' on' : ''}"></span></button></div>
+  look: () => `<div class="h">배경</div>${ambPick()}
     <div class="h">글꼴</div><div class="card">${goRow('fontPick', '앱 글꼴', `<i style="font-family:${FONTS.find(f => f[0] === fontNow())[2]}">${FONTS.find(f => f[0] === fontNow())[1]} · 가나다 ABC あいう</i>`)}${goRow('titleFont', '곡 제목 글꼴', `${tfontNow()[1]} · 재생 화면과 가사 화면`)}</div>`,
   app: I => `<div class="card">${goRow('update', upd ? `새 버전 ${upd.number} 설치` : '업데이트 확인', updBusy || `지금 버전 ${I.version}`)}${goRow('hitches', '재생 끊김 기록', I.hitches ? `${I.hitches}번 기록했어요` : '아직 끊긴 적이 없어요')}</div>`,
 };
@@ -1085,6 +1086,12 @@ function playTrackIn(k, ctx, el){
   else if (ctx === 'rank') list = rankItems(el.closest('[data-rk]').dataset.rk, rankPer, false).map(x => x.t);
   if (nowKey() === k && lastState){ cmd('toggle'); return; }
   playList(list, Math.max(0, list.indexOf(t)));   // shuffle stays as it was: the song tapped comes first, the rest is mixed
+}
+// mixed play: the queue keeps the order of the library and shuffle is switched on, so the player shows it and switching it off goes on in order
+function playMixed(list){
+  if (libFrom === 'cache' && list.some(t => local.has(t.k))) list = list.filter(t => local.has(t.k));
+  if (list.length > 400){ const some = new Set(shuffled(list).slice(0, 400)); list = list.filter(t => some.has(t)); }
+  playList(list, Math.floor(Math.random() * list.length), true);
 }
 function shuffled(list){ const a = [...list]; for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
@@ -1170,17 +1177,17 @@ const playAlbumOf = it => albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv};
 const cvBig = a => `<span class="cv">${`<img src="${coverUrl(a)}" alt="" onerror="this.remove()">`}${lib?.ver >= 3 ? `<img class="hq" src="${coverUrl(a)}&b=1" alt="" onload="this.classList.add('in')" onerror="this.remove()">` : ''}</span>`;
 // the blurred cover behind the player and the lyrics; the old one fades out under the new
 function paintBack(el, a){
-  const url = pref('ambient', true) ? coverUrl(a) : ''; if (el.dataset.u === url) return; el.dataset.u = url;
+  const url = ambNow() !== 'off' ? coverUrl(a) : ''; if (el.dataset.u === url) return; el.dataset.u = url;
   const old = [...el.children]; if (!url){ old.forEach(x => x.remove()); return; }
   const im = new Image(); im.alt = ''; im.onload = () => { if (el.dataset.u !== url) return;
-    const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = c.height = 72; x.filter = 'blur(7px) saturate(1.15)'; x.drawImage(im, -14, -14, 100, 100); el.append(c); requestAnimationFrame(() => requestAnimationFrame(() => c.classList.add('in'))); setTimeout(() => old.forEach(x => x.remove()), 700); };
+    const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = c.height = 72; x.filter = 'blur(7px) saturate(1.35)'; x.drawImage(im, -14, -14, 100, 100); el.append(c); requestAnimationFrame(() => requestAnimationFrame(() => c.classList.add('in'))); setTimeout(() => old.forEach(x => x.remove()), 700); };
   im.onerror = () => { if (el.dataset.u === url) old.forEach(x => x.remove()); }; im.src = url;
 }
 let npDrawn = '';
 function paintNp(){
   const s = lastState, it = s?.item; if (!it){ closeNp(); return; }
   const a = playAlbumOf(it), on = !!(s.playing || s.buffering);
-  const drawn = [it.k, it.t, coverUrl(a), pref('ambient', true), lib?.ver].join('|');
+  const drawn = [it.k, it.t, coverUrl(a), ambNow() !== 'off', lib?.ver].join('|');
   if (npDrawn !== drawn){ npDrawn = drawn;   // drawn once for each song, so opening it again costs nothing
     if (!$('#np .bg')) $('#np').innerHTML = '<div class="bg"></div><div class="fr"></div>';
     paintBack($('#np .bg'), a); const old = cvGo?.k === it.k ? cvGo.stage : null, oldK = $('#np .fr').dataset.k; if (!old) slideOff();
@@ -1482,14 +1489,21 @@ function newList(keys = [], done){
     if (b.dataset.n !== '1' || !name) return;
     op({t: 'listNew', name, keys, tmp: Date.now().toString(36)}); done?.(); toast(`「${name}」을 만들었어요`); if (here().v === 'lists') render(); };
 }
-function listSheet(){
-  const l = lib?.lists.find(x => x.id === here().id); if (!l) return;
-  openSheet(`<h3>${esc(l.name)}</h3><button class="it" data-s="name">${ic('list')}이름 바꾸기</button>${l.items.length > 1 ? `<button class="it" data-s="mv">${ic('grip')}순서 바꾸기</button>` : ''}<button class="it" data-s="q">${ic('plus')}큐에 넣기</button>`);
+function listSheet(id = here().id){
+  const l = lib?.lists.find(x => x.id === id); if (!l) return; const open = here().v === 'list';
+  openSheet(`<h3>${esc(l.name)}</h3><button class="it" data-s="name">${ic('list')}이름 바꾸기</button>${open && l.items.length > 1 ? `<button class="it" data-s="mv">${ic('grip')}순서 바꾸기</button>` : ''}<button class="it" data-s="q">${ic('plus')}큐에 넣기</button><button class="it" data-s="del">${ic('trash')}재생목록 삭제</button>`);
   $('#sheet').onclick = e => { const x = e.target.closest('[data-s]'); if (!x) return; closeSheet();
+    if (x.dataset.s === 'del') return listDelete(l);
     if (x.dataset.s === 'name') return listRename(l);
     if (x.dataset.s === 'mv') return setMoving('page');
     const ts = l.items.map(k => tracks.get(k)).filter(Boolean); if (!ts.length) return;
     if (!lastState?.item) playList(ts, 0, false); else { cmd('addEnd', JSON.stringify(ts.map(itemOf))); toast(`큐 끝에 ${ts.length}곡을 넣었어요`); } };
+}
+function listDelete(l){
+  if (lib.ver < 7) return toast('PC 앱을 1.39.7로 업데이트하면 폰에서도 지울 수 있어요', 4000);
+  openSheet(`<h3>「${esc(l.name)}」을 지울까요?</h3><p class="txt">PC의 재생목록에서도 지워지고 되돌릴 수 없어요. 곡 파일은 그대로 있어요.</p><div class="acts2"><button class="btn" data-n="0">취소</button><button class="btn p" data-n="1">지우기</button></div>`);
+  $('#sheet').onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; closeSheet(); if (b.dataset.n !== '1') return;
+    op({t: 'listDel', id: l.id}); if (here().v === 'list' && here().id === l.id) back(); else render(); toast(`「${l.name}」을 지웠어요`, 1800); };
 }
 function listRename(l){
   openSheet(`<h3>재생목록 이름</h3><div class="form" style="padding-top:0"><input id="nl" maxlength="80" value="${esc(l.name)}"></div><div class="acts2"><button class="btn" data-n="0">취소</button><button class="btn p" data-n="1">바꾸기</button></div>`);
@@ -1740,6 +1754,7 @@ document.addEventListener('pointerdown', e => {
   const el = e.target.closest('[data-dnd] [data-mv]') || e.target.closest('[data-long]'); if (!el) return; longStart = [e.clientX, e.clientY]; clearTimeout(longT);
   const box = el.closest('[data-dnd]');
   if (box && el.dataset.mv != null && box.querySelectorAll('[data-mv]').length > 1){ const m = box.dataset.dnd === 'queue' ? 'queue' : 'page'; if (!el.dataset.play) { if (moving !== m) longT = setTimeout(() => { longFired = true; navigator.vibrate?.(12); setMoving(m); }, 420); return; } }
+  if (el.dataset.long === 'list'){ longT = setTimeout(() => { longFired = true; navigator.vibrate?.(12); listSheet(el.dataset.list); }, 450); return; }
   if (!el.dataset.play || sel) return;
   longT = setTimeout(() => { longFired = true; navigator.vibrate?.(12); el.matches('.row,.tr') ? startSel(el.dataset.play) : trackMenu(el.dataset.play, el); }, 450);
 });
@@ -1759,18 +1774,18 @@ const ACTS = {
   listMenu: () => listSheet(),
   getList: () => { const l = lib.lists.find(x => x.id === here().id); if (l) download(l.items.filter(k => tracks.has(k)), l.name); },
   npList: () => { if (lib) listPick([nowKey()]); },
-  shuffleAll: () => { if (!lib) return; playList(shuffled([...tracks.values()].filter(t => !isEx(t.k))).slice(0, 400), 0, false); },
-  shuffleFolder: () => { const n = nodeAt(here().path); if (n) playList(shuffled(allAlbums(n).flatMap(a => a.tracks)).slice(0, 400), 0, false); },
+  shuffleAll: () => { if (!lib) return; playMixed([...tracks.values()].filter(t => !isEx(t.k))); },
+  shuffleFolder: () => { const n = nodeAt(here().path); if (n) playMixed(allAlbums(n).flatMap(a => a.tracks)); },
   playFolder: () => { const n = nodeAt(here().path); if (n) playList(songsIn(n), 0, false); },
   playAlbum: () => { const a = albumsByKey.get(here().k); if (a) playList(songsOf(a), 0, false); },
   sortF: () => { if (lib) sortSheet(); },
   sortT: () => { const v = here(), a = v.v === 'folder' ? nodeAt(v.path)?.loose : albumsByKey.get(v.k); if (a) sortSheet(a); },
-  shuffleAlbum: () => { const a = albumsByKey.get(here().k); if (a) playList(shuffled(a.tracks), 0, false); },
+  shuffleAlbum: () => { const a = albumsByKey.get(here().k); if (a) playMixed(songsOf(a)); },
   queueAlbum: () => { const a = albumsByKey.get(here().k); if (!a) return; if (!lastState?.item) return playList(songsOf(a), 0); cmd('addEnd', JSON.stringify(songsOf(a).map(itemOf))); toast(`큐 끝에 ${a.tracks.length}곡을 넣었어요`); },
   getAlbum: () => { const a = albumsByKey.get(here().k); if (a) download(a.tracks.map(t => t.k), a.t); },
   delAlbum: () => { const a = albumsByKey.get(here().k); if (a) removeLocal(a.tracks.map(t => t.k), a.t); },
   playList: () => { const l = lib.lists.find(x => x.id === here().id); if (l) playList(l.items.map(k => tracks.get(k)).filter(Boolean), 0, false); },
-  shuffleList: () => { const l = lib.lists.find(x => x.id === here().id); if (l) playList(shuffled(l.items.map(k => tracks.get(k)).filter(Boolean)), 0, false); },
+  shuffleList: () => { const l = lib.lists.find(x => x.id === here().id); if (l) playMixed(l.items.map(k => tracks.get(k)).filter(Boolean)); },
   newList: () => newList([]),
   queue: () => queueSheet(),
   closeSheet: () => closeSheet(),
@@ -1782,7 +1797,6 @@ const ACTS = {
   shuffle: () => { const on = !lastState?.shuffle; cmd('shuffle', on ? '1' : '0'); toast(on ? '셔플 켬' : '셔플 끔', 1300); },
   repeat: () => { const r = lastState?.repeat || 'all', n = {all: 'one', one: 'off', off: 'all'}[r]; cmd('repeat', n); toast({all: '큐 전체 반복', one: '한 곡 반복', off: '반복 안 함'}[n], 1300); },
   fontPick: () => fontSheet(),
-  ambToggle: () => { setPref('ambient', !pref('ambient', true)); ambKey = null; paintAmbient(); render(); },
   lyrSearch: () => lyrSearchSheet(),
   lyrMinus: () => nudgeLyr(-.5), lyrPlus: () => nudgeLyr(.5), lyrZero: () => nudgeLyr(null),
   lyrics: () => openLy(),
@@ -1915,7 +1929,6 @@ function keepInputs(){ const t = $('#ls-t'), a = $('#ls-a'); if (t){ ls.title = 
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.id === 'ls-t' || e.target.id === 'ls-a')){ keepInputs(); lsRun(); } });
 
 /* ---------- ambient: the playing cover's colours glow behind everything, like the PC's ambient theme ---------- */
-const palCache = new Map();
 function rgb2hsl(r, g, b){ r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; let h = 0, s = 0;
   if (mx !== mn){ const d = mx - mn; s = l > .5 ? d / (2 - mx - mn) : d / (mx + mn); h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; }
   return [h, s, l]; }
@@ -1936,28 +1949,71 @@ function paletteOf(img){
   }catch{ return null; }
 }
 const hsl = (h, s, l, al = 1) => `hsl(${Math.round(h)} ${Math.round(s * 100)}% ${Math.round(l * 100)}%${al < 1 ? ' / ' + al : ''})`;
-function palette(url){
-  if (palCache.has(url)) return Promise.resolve(palCache.get(url));
-  return new Promise(res => { const img = new Image(); img.onload = () => { const p = paletteOf(img); palCache.set(url, p); res(p); }; img.onerror = () => { palCache.set(url, null); res(null); }; img.src = url; });
+function paletteRichOf(img){
+  try{
+    const N = 24, K = 8, c = document.createElement('canvas'); c.width = c.height = N; const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(img, 0, 0, N, N); const d = x.getImageData(0, 0, N, N).data;
+    const px = []; for (let k = 0; k < d.length; k += 4){ const i = k / 4; px.push({r: d[k], g: d[k+1], b: d[k+2], cx: Math.min(2, Math.floor((i % N) / N * 3)), cy: Math.min(2, Math.floor(Math.floor(i / N) / N * 3))}); }
+    let cs = Array.from({length: K}, (_, k) => ({...px[Math.floor((k + .5) / K * px.length)]}));
+    let own = new Array(px.length).fill(0);
+    for (let it = 0; it < 10; it++){
+      const acc = cs.map(() => ({r: 0, g: 0, b: 0, n: 0}));
+      px.forEach((p, pi) => { let bi = 0, bd = 1e9; cs.forEach((q, i) => { const dd = (p.r - q.r) ** 2 + (p.g - q.g) ** 2 + (p.b - q.b) ** 2; if (dd < bd){ bd = dd; bi = i; } }); own[pi] = bi; const a = acc[bi]; a.r += p.r; a.g += p.g; a.b += p.b; a.n++; });
+      cs = acc.map((a, i) => a.n ? {r: a.r / a.n, g: a.g / a.n, b: a.b / a.n, n: a.n} : {...cs[i], n: 0});
+    }
+    const cells = cs.map(() => new Array(9).fill(0)); px.forEach((p, pi) => cells[own[pi]][p.cy * 3 + p.cx]++);
+    let ar = 0, ag = 0, ab = 0; for (const p of px){ ar += p.r; ag += p.g; ab += p.b; }
+    const all = cs.map((q, i) => { if (!q.n) return null; const [h, s, l] = rgb2hsl(q.r, q.g, q.b); return {h, s, l, share: q.n / px.length, cells: cells[i]}; }).filter(Boolean)
+      .sort((u, v) => (v.share * (.25 + v.s) * (1 - Math.abs(v.l - .5))) - (u.share * (.25 + u.s) * (1 - Math.abs(u.l - .5))));
+    const pick = [];   // different colours first: hue at least 28° apart (or a clearly different lightness for greys)
+    for (const g of all){ if (pick.length >= 5 || g.share < .02) continue;
+      if (pick.every(q => { const dh = Math.min(Math.abs(q.h - g.h), 360 - Math.abs(q.h - g.h)); return (q.s > .15 && g.s > .15) ? dh >= 28 || Math.abs(q.l - g.l) > .3 : Math.abs(q.l - g.l) > .25 || (q.s > .15) !== (g.s > .15); })) pick.push(g); }
+    const used = new Set();
+    for (const g of pick){   // the densest free cell of the cover for this colour
+      const order = g.cells.map((n, k) => [n, k]).sort((a, b) => b[0] - a[0]); const best = order.find(([, k]) => !used.has(k)) || order[0]; used.add(best[1]);
+      g.x = (best[1] % 3 + .5) / 3; g.y = (Math.floor(best[1] / 3) + .5) / 3; }
+    return {groups: pick, avg: rgb2hsl(ar / px.length, ag / px.length, ab / px.length)};
+  }catch{ return null; }
 }
+const ambRichAcc = p => { const v = p.groups.filter(g => g.s > .25).sort((u, w) => (w.s * (1 - Math.abs(w.l - .55))) - (u.s * (1 - Math.abs(u.l - .55))))[0]; return v ? hsl(v.h, Math.min(v.s + .1, .92), .72) : '#DDE2EC'; };
+/* four backgrounds, as on the PC: off · classic (two colours in the corners) · rich (up to 5 colours where they sit in the cover) · cover (the blurred cover) */
+const AMB = [['off', '끄기'], ['classic', '앰비언트'], ['rich', '앰비언트 2'], ['cover', '흐린 커버']];
+const ambNow = () => pref('ambMode') || (pref('ambient', true) ? 'classic' : 'off');
+const ambUrl = () => { const it = lastState?.item; return it ? coverUrl(albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv}) : ''; };
+const ambLooks = new Map();   // cover: everything the backgrounds need from it
+function ambLook(url){
+  if (!url) return Promise.resolve(null); if (ambLooks.has(url)) return Promise.resolve(ambLooks.get(url));
+  return new Promise(res => { const im = new Image(); im.onerror = () => res(null); im.onload = () => {
+    const p = paletteOf(im), r = paletteRichOf(im), L = {}; if (!p || !r?.groups.length) return res(null);
+    const [h1, s1] = p.c1, [h2, s2] = p.c2, k1 = p.grey ? .06 : Math.min(s1, .75), k2 = p.grey ? .06 : Math.min(s2, .75);
+    L.classic = {bg: `radial-gradient(95% 60% at 6% 0%,${hsl(h1, k1, .46, .72)},transparent 72%),radial-gradient(85% 55% at 100% 100%,${hsl(h2, k2, .44, .58)},transparent 72%),radial-gradient(60% 40% at 80% 18%,${hsl(h2, k2, .5, .24)},transparent 70%)`, acc: p.grey ? '#DDE2EC' : hsl(h1, Math.min(s1 + .1, .9), .74)};
+    const [ah, as, al] = r.avg, base = hsl(ah, Math.min(as * .9, .55), Math.min(Math.max(al * .28, .07), .14)), low = hsl(ah, Math.min(as * .7, .4), .075);
+    const spots = r.groups.map(g => { const s = g.s < .12 ? g.s : Math.min(Math.max(g.s * 1.3, .5), .9), l = Math.min(Math.max(g.l, .34), .56), al2 = Math.min(.5 + g.share * 1.4, .9) * (g.s < .12 ? .45 : 1), size = 34 + Math.min(g.share, .4) * 70;
+      return `radial-gradient(${Math.round(size * 2.1)}% ${Math.round(size * .9)}% at ${Math.round(g.x * 100)}% ${Math.round(g.y * 100)}%,${hsl(g.h, s, l, al2)},transparent 72%)`; }).join(',');
+    L.rich = {bg: `linear-gradient(rgba(12,15,22,.26),rgba(12,15,22,.26) 50%,${low} 96%),${spots},${base}`, acc: ambRichAcc(r), low};
+    // the cover, very small and blurred; the screen stretches it, which costs nothing while things move
+    const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = 48; c.height = 96; x.filter = 'blur(9px) saturate(1.5)'; x.drawImage(im, -44, -20, 136, 136);
+    L.cover = {bg: `linear-gradient(rgba(10,12,18,.36),rgba(10,12,18,.56) 45%,${low} 97%),url("${c.toDataURL('image/jpeg', .9)}") center/100% 100%`, acc: ambRichAcc(r), low};
+    if (ambLooks.size > 40) ambLooks.delete(ambLooks.keys().next().value); ambLooks.set(url, L); res(L);
+  }; im.src = url; });
+}
+const AMB_PLAIN = 'radial-gradient(70% 55% at 12% 0%,hsl(228 40% 32% / .5),transparent 70%),radial-gradient(60% 50% at 95% 100%,hsl(250 30% 28% / .4),transparent 70%)';
 let ambKey = null, ambFlip = 0;
 function paintAmbient(){
-  const it = lastState?.item, on = pref('ambient', true), root = document.documentElement;
-  const key = !on ? 'off' : it ? coverUrl(albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv}) : 'none';
-  if (key === ambKey) return; ambKey = key;
-  const layers = [...document.querySelectorAll('#amb i')];
-  if (key === 'off'){ layers.forEach(l => l.classList.remove('on')); root.style.removeProperty('--acc'); root.style.setProperty('--amb-bg', 'none'); return; }
-  (key === 'none' ? Promise.resolve(null) : palette(key)).then(p => {
-    if (ambKey !== key) return;
-    const next = layers[ambFlip = 1 - ambFlip], prev = layers[1 - ambFlip];
-    if (!p){ next.style.background = 'radial-gradient(70% 55% at 12% 0%,hsl(228 40% 32% / .5),transparent 70%),radial-gradient(60% 50% at 95% 100%,hsl(250 30% 28% / .4),transparent 70%)'; root.style.removeProperty('--acc'); }
-    else { const [h1, s1] = p.c1, [h2, s2] = p.c2, k1 = p.grey ? .06 : Math.min(s1, .75), k2 = p.grey ? .06 : Math.min(s2, .75);
-      next.style.background = `radial-gradient(95% 60% at 6% 0%,${hsl(h1, k1, .46, .72)},transparent 72%),radial-gradient(85% 55% at 100% 100%,${hsl(h2, k2, .44, .58)},transparent 72%),radial-gradient(60% 40% at 80% 18%,${hsl(h2, k2, .5, .24)},transparent 70%)`;
-      root.style.setProperty('--acc', p.grey ? '#DDE2EC' : hsl(h1, Math.min(s1 + .1, .9), .74)); }
-    root.style.setProperty('--amb-bg', next.style.background);
-    next.classList.add('on'); prev.classList.remove('on');
+  const mode = ambNow(), url = ambUrl(), root = document.documentElement.style, key = mode === 'off' ? 'off' : mode + '|' + url;
+  if (key === ambKey) return; ambKey = key; const layers = [...document.querySelectorAll('#amb i')];
+  if (mode === 'off'){ layers.forEach(l => l.classList.remove('on')); root.removeProperty('--acc'); root.removeProperty('--bg'); $('#amb').className = ''; return; }
+  ambLook(url).then(L => {
+    if (ambKey !== key) return; const next = layers[ambFlip = 1 - ambFlip], prev = layers[1 - ambFlip], l = L?.[mode];
+    next.style.background = l?.bg || AMB_PLAIN; l ? root.setProperty('--acc', l.acc) : root.removeProperty('--acc'); l?.low ? root.setProperty('--bg', l.low) : root.removeProperty('--bg');
+    $('#amb').className = l?.low ? 'deep' : ''; next.classList.add('on'); prev.classList.remove('on');
   });
 }
+// the four to choose from, each drawn with the song that is playing
+function ambPick(){
+  const url = ambUrl(), L = ambLooks.get(url), now = ambNow(); if (url && !L) ambLook(url).then(x => { if (x && here().v === 'setp' && here().p === 'look') render(); });
+  return `<div class="card bgp" role="radiogroup" aria-label="배경">${AMB.map(([k, n]) => `<button role="radio" aria-checked="${k === now}" data-amb="${k}"><i><u${k === 'off' ? '' : ` style='background:${(L?.[k]?.bg || AMB_PLAIN).replace(/'/g, '')}'`}></u></i>${n}</button>`).join('')}</div>`;
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-amb]'); if (!b) return; setPref('ambMode', b.dataset.amb); paintAmbient(); npDrawn = ''; render(); });
 
 /* ---------- start ---------- */
 /* is the PC still there? asked now and then while the app is on the screen, so the greying comes and goes by itself */

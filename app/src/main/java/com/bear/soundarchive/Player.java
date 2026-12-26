@@ -102,6 +102,10 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			@Override public void onSkipToPrevious() { prev(); }
 			@Override public void onSeekTo(long p) { seek((int) p); }
 			@Override public void onStop() { pauseNow(); }
+			@Override public void onCustomAction(String a, android.os.Bundle x) {
+				if ("shuffle".equals(a)) setShuffle(!shuffle);
+				else if ("repeat".equals(a)) setRepeat("all".equals(repeat) ? "one" : "one".equals(repeat) ? "off" : "all");
+			}
 		});
 		Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
 		session.setSessionActivity(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
@@ -135,7 +139,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			case "seek": try { seek(Integer.parseInt(arg)); } catch (Exception ignored) {} break;
 			case "jump": try { jump(Integer.parseInt(arg)); } catch (Exception ignored) {} break;
 			case "shuffle": setShuffle("1".equals(arg)); break;
-			case "repeat": repeat = arg == null ? "all" : arg; save(); state(); lookAhead(); break;
+			case "repeat": setRepeat(arg == null ? "all" : arg); break;
 			case "addNext": add(arg, true); break;
 			case "addEnd": add(arg, false); break;
 			case "remove": try { remove(Integer.parseInt(arg)); } catch (Exception ignored) {} break;
@@ -187,6 +191,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		pos = order.isEmpty() ? -1 : 0;
 	}
 
+	void setRepeat(String r) { repeat = r; save(); state(); lookAhead(); }
 	void setShuffle(boolean on) {
 		shuffle = on;
 		int curItem = pos >= 0 && pos < order.size() ? order.get(pos) : 0;
@@ -612,6 +617,9 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		long at = 0; try { if (mp != null && prepared) at = mp.getCurrentPosition(); } catch (Exception ignored) {}
 		boolean stuck = buffering && (playing || wantPlay);
 		b.setState(stuck ? PlaybackState.STATE_BUFFERING : playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, at, playing && !stuck ? 1f : 0f);
+		// two more buttons on the phone's own media player (it takes them from here since Android 13)
+		b.addCustomAction(new PlaybackState.CustomAction.Builder("shuffle", shuffle ? "셔플 끄기" : "셔플 켜기", shuffle ? R.drawable.ic_shuffle : R.drawable.ic_shuffle_off).build());
+		b.addCustomAction(new PlaybackState.CustomAction.Builder("repeat", "반복", "one".equals(repeat) ? R.drawable.ic_repeat_one : "off".equals(repeat) ? R.drawable.ic_repeat_off : R.drawable.ic_repeat).build());
 		session.setPlaybackState(b.build());
 	}
 
