@@ -175,7 +175,7 @@ async function loadLibrary(quiet){
     }
   }catch(e){ libFrom = 'none'; libWhy = e.message; }
   libLoading = false;
-  while (fingers || dnd || pz) await new Promise(r => setTimeout(r, 120));   // a redraw under a finger would cut the swipe short
+  while (fingers || dnd || pz || fx) await new Promise(r => setTimeout(r, 120));   // a redraw under a finger would cut the swipe short
   if (same && (was === libFrom || !was && libFrom === 'pc')){ paintStatus(); if (here().v === 'album') needTags(here().k); return; }   // nothing on the screen would change but the word at the top
   if (!quiet || lib){ const y = scrollY; render(); if (y && scrollY !== y) scrollTo(0, y); }
   warm();
@@ -251,12 +251,33 @@ const rowStars = k => `<span class="rs" data-st="${esc(k)}">${rating(k) && !isEx
 const stacks = {home: [{v: 'home'}], lib: [{v: 'lib'}], find: [{v: 'search'}], lists: [{v: 'lists'}], set: [{v: 'set'}]};
 let tab = 'home';
 const here = () => stacks[tab][stacks[tab].length - 1];
-/* The screen being left is lifted out as it is (a layer of its own) and goes while the next one, already drawn, comes in:
-   deeper screens slide in from the right, going back shrinks the page away, the five tabs cross over. Only position, size and
-   transparency change, which the phone draws without working out the page again. */
+/* The screen being left is lifted out as it is (a layer of its own) and goes while the next one, already drawn, comes in.
+   What the app shows changes at the tap; everything that moves is only a picture laid over it, put away at once when the next move begins,
+   so no order or speed of taps can catch it half way. Only position, size and transparency change, which the phone draws without working out the page again. */
 let ghost = null;
 const calmly = matchMedia('(prefers-reduced-motion:reduce)'), EASE = 'cubic-bezier(.2,.7,.2,1)';
+const lerp = (a, b, p) => a + (b - a) * p, cl01 = v => Math.max(0, Math.min(1, v)), OUT = 'cubic-bezier(.25,.85,.2,1)';
+let fx = null;   // the pictures of the move that is running: {els to take away, hid: hidden meanwhile, an: movements}
+function fxEnd(){ const f = fx; if (!f) return; fx = null; f.an.forEach(a => a.cancel()); f.els.forEach(e => e.remove()); f.hid.forEach(e => { e.style.visibility = ''; }); veil(0); }
+function fxNew(){ fxEnd(); return fx = {els: [], hid: [], an: []}; }
+const fxAdd = (f, el, frames, o) => { f.an.push(el.animate(frames, {duration: 400, easing: OUT, fill: 'both', ...o})); };
+const fxIdle = async () => { while (fx || sb?.on) await new Promise(r => setTimeout(r, 60)); };   // a redraw in the middle of a move would cut it short
+const fxWait = f => { Promise.all(f.an.map(a => a.finished)).then(() => { if (fx === f) fxEnd(); }).catch(() => {}); };
+let veilEl = null;
+function veil(o){ if (!veilEl){ if (!o) return; veilEl = document.createElement('div'); veilEl.id = 'veil'; $('#app').append(veilEl); } veilEl.hidden = !o; veilEl.style.opacity = o; }
+// where a screen was opened from: the row or tile that was tapped, found again on the way back
+const srcSel = v => v.v === 'album' ? `[data-album="${CSS.escape(v.k)}"]` : v.v === 'folder' ? `[data-folder="${CSS.escape(v.path.join('/'))}"]` : v.v === 'list' ? `[data-list="${CSS.escape(v.id)}"]` : '';
+const onScreen = r => r.width > 0 && r.bottom > r.height * .5 && r.top < innerHeight - ($('#dock').offsetHeight || 0) - r.height * .3 && r.right > r.width * .4 && r.left < innerWidth - r.width * .4;
+function coverOf(el){ const c = el?.querySelector('.cv'), i = c?.querySelector('img'); if (!i) return null; const b = c.getBoundingClientRect(); return onScreen(b) ? {c, src: i.currentSrc || i.src, b: {x: b.left, y: b.top, w: b.width}} : null; }
+function coverFrom(v){ const s = srcSel(v); if (!s) return null; const l = document.querySelectorAll('#view ' + s); return coverOf(l[v.src || 0]) || (l.length > 1 ? [...l].map(coverOf).find(Boolean) : null) || null; }
+// one cover travels from a place to another
+function fly(f, src, a, b, hide, ms = 400){
+  const w = Math.min(Math.max(a.w, b.w), 260), i = new Image(); i.decoding = 'sync'; i.src = src; i.className = 'fly'; i.style.width = i.style.height = w + 'px'; $('#app').append(i); f.els.push(i);
+  for (const h of hide) if (h){ h.style.visibility = 'hidden'; f.hid.push(h); }
+  fxAdd(f, i, [{transform: `translate3d(${a.x}px,${a.y}px,0) scale(${a.w / w})`}, {transform: `translate3d(${b.x}px,${b.y}px,0) scale(${b.w / w})`}], {duration: ms}); return i;
+}
 function lift(){
+  fxEnd(); sinkAn?.cancel();
   ghost?.remove(); const g = $('#view'), y = scrollY, n = document.createElement('main'), fixed = [...g.children].filter(c => getComputedStyle(c).position === 'fixed');
   n.id = 'view'; g.removeAttribute('id'); g.before(n); g.classList.add('ghost'); g.scrollTop = y; for (const c of fixed) c.style.translate = `0 ${y}px`;
   g.lifted = {y, fixed}; ghost = g;
@@ -270,28 +291,49 @@ function renderTop(){ entering = true; try{ render(); } finally { entering = fal
 function arrive(){
   const v = here(), k = v.page; v.page = null;
   if (!k || k.of !== pageOf()){ entering = true; try{ render(); } finally { entering = false; } }
-  else { const g = k.g; g.leaving?.cancel(); if (ghost === g) ghost = null; for (const c of g.lifted.fixed) c.style.translate = ''; g.classList.remove('ghost'); g.style.transform = g.style.opacity = ''; $('#view').replaceWith(g); g.id = 'view';
+  else { const g = k.g; g.leaving?.cancel(); if (ghost === g) ghost = null; for (const c of g.lifted.fixed) c.style.translate = ''; g.classList.remove('ghost', 'card'); g.style.transform = g.style.opacity = ''; $('#view').replaceWith(g); g.id = 'view';
     g.querySelectorAll('[data-play]').forEach(e => e.classList.toggle('now', e.dataset.play === nowKey())); $('#mvbar').hidden = true; paintTabs(); if (g.querySelector('.lay')) coversAhead(g.querySelector('.lay')); }
   scrollTo(0, v.y || 0);
 }
-function putBack(g){ $('#view').remove(); g.classList.remove('ghost'); g.id = 'view'; g.style.transform = g.style.opacity = ''; for (const c of g.lifted.fixed) c.style.translate = ''; scrollTo(0, g.lifted.y); ghost = null; }
+function putBack(g){ $('#view').remove(); g.classList.remove('ghost', 'card'); g.id = 'view'; g.style.transform = g.style.opacity = ''; for (const c of g.lifted.fixed) c.style.translate = ''; scrollTo(0, g.lifted.y); ghost = null; }
 const flow = el => [...el.children].filter(c => getComputedStyle(c).position !== 'fixed');
 // away for good, or kept aside for the way back: either way without the effect, which would otherwise still hold when it returns
-function gone(g, from, to, ms){ const a = g.leaving = g.animate([from, {...to, opacity: 0}], {duration: ms, easing: 'ease-out', fill: 'forwards'}); a.finished.then(() => { g.remove(); a.cancel(); if (ghost === g) ghost = null; }).catch(() => {}); }
-function move(kind, change){
+function gone(g, to, ms, easing = 'ease-out'){ const a = g.leaving = g.animate(to, {duration: ms, easing, fill: 'forwards'}); a.finished.then(() => { g.remove(); a.cancel(); if (ghost === g) ghost = null; }).catch(() => {}); }
+// what comes up one after another on a new screen: the first rows one by one, a long grid as one
+function risers(n){
+  const out = []; for (const c of flow(n)){ if (c.matches('.alb')) out.push(c.lastElementChild); else if (c.matches('.tracks,.rows')) out.push(...[...c.children].slice(0, 14)); else out.push(c); }
+  return out.slice(0, 20);
+}
+// kind: in (deeper), back, tab. o: src = the cover it opens from, view = the view being left (back), dir = which way the tab lies
+function move(kind, change, o = {}){
   endSel();
   if (calmly.matches || npOpen || lyOpen || document.hidden) return change();
-  const g = lift(); change(); const n = $('#view');
-  if (kind === 'in'){ gone(g, {}, {transform: 'scale(.965)'}, 130); for (const c of flow(n)) c.animate([{transform: 'translate3d(34px,0,0)', opacity: 0}, {transform: 'none', opacity: 1}], {duration: 260, delay: 30, easing: EASE, fill: 'backwards'}); }
-  else if (kind === 'back'){ gone(g, {}, {transform: 'translate3d(16%,0,0) scale(.88)'}, 200); n.animate([{opacity: 0}, {opacity: 1}], {duration: 220, delay: 50, easing: 'ease-out', fill: 'backwards'}); }
-  else { gone(g, {}, {}, 100); n.animate([{opacity: 0}, {opacity: 1}], {duration: 170, delay: 20, easing: 'ease-out', fill: 'backwards'}); }
+  const from = kind === 'back' && o.view?.v === 'album' ? coverOf($('#view .alb')) : null;   // read before anything changes
+  const g = lift(); change(); const n = $('#view'), f = fxNew();
+  if (kind === 'in'){
+    gone(g, [{opacity: 1, transform: 'none'}, {opacity: 0, transform: 'scale(.96)'}], 220);
+    const to = o.src && coverOf($('#view .alb')); if (to){ to.c.style.backgroundImage = `url("${o.src.src}")`; fly(f, o.src.src, o.src.b, to.b, [to.c]); }
+    risers(n).forEach((c, i) => fxAdd(f, c, [{transform: 'translate3d(0,22px,0)', opacity: 0}, {transform: 'none', opacity: 1}], {delay: 50 + Math.min(i, 12) * 22, fill: 'backwards'}));
+  } else if (kind === 'back'){
+    gone(g, [{opacity: 1, transform: 'none'}, {opacity: 0, transform: 'translate3d(0,14px,0)'}], 180);
+    fxAdd(f, n, [{opacity: 0}, {opacity: 1}], {duration: 300, fill: 'backwards'});
+    const to = from && coverFrom(o.view); if (to){ const c = g.querySelector('.alb .cv'); if (c) c.style.visibility = 'hidden'; fly(f, to.src, from.b, to.b, [to.c]); }
+  } else {
+    const d = o.dir || 1; gone(g, [{opacity: 1, transform: 'none'}, {opacity: 0, transform: `translate3d(${-d * 26}%,0,0)`}], 240);
+    for (const c of g.lifted.fixed.length || flow(n).length !== n.children.length ? flow(n) : [n]) fxAdd(f, c, [{transform: `translate3d(${d * 26}%,0,0)`, opacity: 0}, {transform: 'none', opacity: 1}], {fill: 'backwards'});
+    const i = $(`#tabs [data-tab="${tab}"] svg`); if (i) fxAdd(f, i, [{transform: 'none'}, {transform: 'scale(1.12)', offset: .3}, {transform: 'none'}], {duration: 360, easing: 'ease-out', fill: 'none'});
+  }
+  fxWait(f);
 }
-function go(view){ here().y = scrollY; move('in', () => { stacks[tab].push(view); renderTop(); }); }
+function go(view, el){
+  here().y = scrollY; const s = srcSel(view); if (el && s) view.src = Math.max(0, [...document.querySelectorAll('#view ' + s)].indexOf(el));
+  move('in', () => { stacks[tab].push(view); renderTop(); }, {src: coverOf(el)});
+}
 function goTab(t){
   if (npOpen) closeNp();
   closeLy();
-  if (t === tab){ if (stacks[t].length > 1) move('back', () => { stacks[t].length = 1; render(); scrollTo(0, 0); }); else scrollTo({top: 0, behavior: 'smooth'}); if (t === 'find') $('#q')?.focus(); return; }
-  here().y = scrollY; move('tab', () => { tab = t; arrive(); });
+  if (t === tab){ if (stacks[t].length > 1){ const view = here(); move('back', () => { stacks[t].length = 1; render(); scrollTo(0, 0); }, {view}); } else scrollTo({top: 0, behavior: 'smooth'}); if (t === 'find') $('#q')?.focus(); return; }
+  const O = Object.keys(TAB_IC), dir = O.indexOf(t) > O.indexOf(tab) ? 1 : -1; here().y = scrollY; move('tab', () => { tab = t; arrive(); paintTabs(); }, {dir});
   if (t === 'find' && here().v === 'search' && !here().q) $('#q')?.focus();
 }
 function back(){
@@ -300,7 +342,7 @@ function back(){
   if (!$('#sheet').hidden){ closeSheet(); return true; }
   if (npOpen){ closeNp(); return true; }
   if (lyOpen){ lyBack(); return true; }
-  if (stacks[tab].length > 1){ move('back', () => { stacks[tab].pop(); arrive(); }); return true; }
+  if (stacks[tab].length > 1){ const view = here(); move('back', () => { stacks[tab].pop(); arrive(); }, {view}); return true; }
   if (tab !== 'home'){ goTab('home'); return true; }
   return false;
 }
@@ -308,7 +350,8 @@ window.SA_back = back;
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) goTab(b.dataset.tab); });
 const TAB_IC = {home: ['home', '홈'], lib: ['grid', '보관함'], find: ['search', '검색'], lists: ['list', '재생목록'], set: ['gear', '설정']};
 document.querySelectorAll('#tabs [data-tab]').forEach(b => { const [i, l] = TAB_IC[b.dataset.tab]; b.innerHTML = ic(i) + `<span>${l}</span>`; });
-function paintTabs(){ document.querySelectorAll('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab && !npOpen)); }
+$('#tabs').insertAdjacentHTML('afterbegin', '<i id="pill"><u></u></i>');
+function paintTabs(){ $('#pill').style.transform = `translate3d(${Object.keys(TAB_IC).indexOf(tab) * 100}%,0,0)`; document.querySelectorAll('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab && !npOpen)); }
 
 // putting rows in order: a long press brings out the handles, and only a handle moves a row
 let moving = '', mvKey = '';   // '' | 'page' | 'queue'
@@ -365,7 +408,7 @@ function render(){
   const old = rest; rest = null; cutting = entering && !((v.y || 0) > 150);
   const html = fn(v); cutting = false;
   if (old && !el.contains(old.box)){ if (rest){ const r = rest; rest = old; fillLay(true); rest = r; } else rest = old; }   // the list of the screen being left is kept, so it is finished too
-  el.innerHTML = html; if (rest && rest !== old){ const r = rest; r.box = el.querySelector('.lay'); setTimeout(() => { if (rest === r) fillLay(); }, 340); }
+  el.innerHTML = html; if (rest && rest !== old){ const r = rest; r.box = el.querySelector('.lay'); setTimeout(() => { if (rest === r) fillLay(); }, 460); }
   { const l = el.querySelector('.lay'); if (l && (rest || l.childElementCount > 24)) coversAhead(l); }
   for (const [s, x] of typed) if (x != null && $(s)) $(s).value = x;
   if (q != null && $('#q')){ $('#q').focus(); $('#q').setSelectionRange(q, q); }   // redrawn while typing: the keyboard stays
@@ -781,13 +824,35 @@ document.addEventListener('touchend', e => {
   switchMode(MODES[nk][0], dx < 0 ? 1 : -1);
 }, {passive: true});
 // swipe an inner screen (album, folder, playlist, settings pages…) either way: one step back, as in Poweramp.
-// The page shrinks and fades the way the finger goes; the one before is already waiting behind it
+// The page gets smaller under the finger; let go, it goes into the cover it was opened from. The one before is already waiting behind it
 let sb = null;
-const sbPaint = s => { const w = innerWidth, p = Math.min(1, Math.abs(s.dx) / (w * .75)); s.g.style.transform = `translate3d(${s.dx * .62}px,0,0) scale(${1 - .13 * p})`; s.g.style.opacity = String(1 - .72 * p); };
-function sbStay(s, ms){ s.done = true; const g = s.g, end = () => { if (ghost === g){ stacks[s.tab].push(s.view); putBack(g); paintTabs(); } if (sb === s) sb = null; };
-  if (!ms) return end(); const a = g.animate([{transform: g.style.transform, opacity: g.style.opacity}, {transform: 'none', opacity: 1}], {duration: ms, easing: EASE, fill: 'forwards'}); a.finished.then(() => { a.cancel(); end(); }).catch(end); }
+function sbPaint(s){
+  const W = innerWidth, H = innerHeight, q = .62 * Math.min(1, Math.abs(s.dx) / (W * .75)), b = s.b, k = lerp(1, b.w / W, q), x = lerp((W - W * k) / 2, b.x, q * q) + s.dx * .55 * (1 - q), y = lerp((H - H * k) * .42, b.y, q * q);
+  s.at = {x, y, k}; s.g.style.transform = `translate3d(${x}px,${y}px,0) scale(${k})`; veilEl.style.opacity = s.veil = .65 * (1 - cl01(q * 1.4));
+}
+function sbStart(s){
+  s.on = true; s.tab = tab; s.g = lift(); s.view = stacks[tab].pop(); arrive(); s.t = coverFrom(s.view); s.b = s.t?.b || {x: innerWidth * .36, y: innerHeight * .34, w: innerWidth * .28};
+  if (s.t) s.t.c.style.visibility = 'hidden'; s.g.classList.add('card'); veil(.65);
+}
+// back to where it was: it stays
+function sbStay(s, ms){
+  s.done = true; const g = s.g; let a = null, over = false;
+  s.fin = () => { if (over) return; over = true; a?.cancel(); if (s.t) s.t.c.style.visibility = ''; g.classList.remove('card'); g.style.pointerEvents = ''; if (ghost === g){ veil(0); stacks[s.tab].push(s.view); putBack(g); paintTabs(); } if (sb === s) sb = null; };
+  if (!ms || !s.at) return s.fin();
+  g.style.pointerEvents = 'auto';   // a touch now is meant for the page that is coming back
+  veilEl.animate([{opacity: s.veil}, {opacity: .65}], {duration: ms}); a = g.animate([{transform: g.style.transform}, {transform: 'none'}], {duration: ms, easing: OUT, fill: 'forwards'}); a.finished.then(s.fin).catch(() => {});
+}
+// away: the page fades while it shrinks on, the cover comes out of it and lands in the list
+function sbGo(s){
+  const {g, t, b} = s, at = s.at, W = innerWidth, ms = 320, E = 'cubic-bezier(.22,.7,.25,1)'; sb = null; if (t) t.c.style.visibility = '';
+  if (calmly.matches || !at){ g.remove(); if (ghost === g) ghost = null; veil(0); return; }
+  const f = fxNew(); veil(s.veil || .001); fxAdd(f, veilEl, [{opacity: s.veil}, {opacity: 0}], {duration: 240});
+  gone(g, [{transform: g.style.transform, opacity: 1}, {opacity: t ? 0 : .35, offset: .55}, {transform: `translate3d(${b.x}px,${b.y}px,0) scale(${b.w / W})`, opacity: 0}], ms, E);
+  if (t){ const i = fly(f, t.src, {x: at.x, y: at.y, w: W * at.k}, b, [t.c], ms); f.an.at(-1).effect.updateTiming({easing: E}); fxAdd(f, i, [{opacity: 0}, {opacity: 1, offset: .38}, {opacity: 1}], {duration: ms, easing: 'linear'}); }
+  fxWait(f);
+}
 document.addEventListener('touchstart', e => {
-  if (sb?.done) return;
+  if (sb?.done) sb.fin();   // a new touch does not wait for the page to come back
   if (e.touches.length !== 1){ if (sb?.on) sbStay(sb, 0); sb = null; return; }
   sb = null;
   if (stacks[tab].length < 2 || here().v === 'rank' || npOpen || lyOpen || moving || sel || dnd || !$('#sheet').hidden) return;   // the ranking uses the swipe for its periods
@@ -801,8 +866,7 @@ document.addEventListener('touchmove', e => {
   if (!s.on){
     if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * .8){ sb = null; return; }
     if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
-    s.on = true; s.x += Math.sign(dx) * 14; clearTimeout(longT);
-    s.tab = tab; s.g = lift(); s.view = stacks[tab].pop(); arrive(); $('#view').style.opacity = '0';
+    s.x += Math.sign(dx) * 14; clearTimeout(longT); sbStart(s);
   }
   if (e.cancelable) e.preventDefault();
   const dt = e.timeStamp - s.lt; if (dt > 0){ s.vx = s.vx * .4 + (p.clientX - s.lx) / dt * .6; s.lx = p.clientX; s.lt = e.timeStamp; }
@@ -813,9 +877,7 @@ document.addEventListener('touchend', e => {
   longFired = true;   // the finger's way was a swipe, not a tap
   const v = e.timeStamp - s.lt > 90 ? 0 : s.vx, dir = Math.sign(s.dx) || 1, going = Math.abs(s.dx) > innerWidth * .26 && v * dir > -.2 || Math.abs(s.dx) > 24 && v * dir > .45;
   if (!going) return sbStay(s, 220);
-  sb = null; const n = $('#view'); n.style.opacity = '';
-  gone(s.g, {transform: s.g.style.transform, opacity: s.g.style.opacity}, {transform: `translate3d(${dir * 46}%,0,0) scale(.8)`}, 190);
-  if (!calmly.matches) n.animate([{opacity: 0}, {opacity: 1}], {duration: 230, delay: 30, easing: 'ease-out', fill: 'backwards'});
+  sbGo(s);
 }, {passive: true});
 document.addEventListener('touchcancel', () => { if (sb && !sb.done){ if (sb.on) sbStay(sb, 160); else sb = null; } }, {passive: true});
 function switchMode(mode, dir){
@@ -833,7 +895,7 @@ async function needTags(k){
     a.ar = j.ar; a.y = j.y; a.tg = 1; a.f = j.f;
     a.tracks.forEach(t => tracks.delete(t.k));
     a.tracks = a.f.map(([tk, t, ar, no, disc, dur]) => ({k: tk, t: t || fileTitle(tk), ar: ar || a.ar, no, disc, dur, a})); a.tracks.forEach(t => tracks.set(t.k, t));
-    if (here().v === 'album' && here().k === k){ const y = scrollY; render(); scrollTo(0, y); } } }catch{}
+    await fxIdle(); if (here().v === 'album' && here().k === k){ const y = scrollY; render(); scrollTo(0, y); } } }catch{}
   tagWait.delete(k);
 }
 function trackList(a, disc){
@@ -1041,7 +1103,9 @@ window.SA_state = s => {
 };
 let countedSeen = null;
 const posNow = () => { if (!lastState) return 0; const p = lastState.at + (lastState.playing ? performance.now() - stateAt : 0); return Math.min(p, lastState.dur || p) / 1000; };
-function setIcon(el, n){ if (el && el.dataset.ic !== n){ el.dataset.ic = n; el.innerHTML = icf(n); } }
+// play and pause are one drawing in two halves that change shape (app.css)
+const PP = '<svg class="i f pp2" viewBox="0 0 24 24"><path/><path/></svg>';
+function setIcon(el, n){ if (!el || el.dataset.ic === n) return; el.dataset.ic = n; if (!el.querySelector('.pp2')) el.innerHTML = PP; }
 function paintMini(){
   const s = lastState, it = s?.item;
   $('#mini').hidden = !it;
@@ -1070,11 +1134,36 @@ function tickUi(){
 requestAnimationFrame(tickUi);
 $('#mini-pp').onclick = e => { e.stopPropagation(); if (!lastState?.item) return; if (!lastState.playing && !local.has(nowKey())) okToStream([{k: nowKey()}]).then(ok => ok && cmd('toggle')); else cmd('toggle'); };
 $('#mini-nx').innerHTML = icf('next'); $('#mini-nx').onclick = e => { e.stopPropagation(); cmd('next'); };
-$('#mini').onclick = () => openNp();
+$('#mini').onclick = () => { if (!npOpen) openNp(); };
 
 /* the player: a big cover over its own blurred colours, and the song's sound wave running under the play button */
-function openNp(){ if (!lastState?.item) return; closeLy(true); npOpen = true; $('#app').classList.add('np-open'); $('#np').style.transition = $('#np').style.transform = ''; paintNp(); tickUi(); $('#np').classList.add('open'); $('#np').setAttribute('aria-hidden', 'false'); paintTabs(); }
-function closeNp(){ npOpen = false; $('#app').classList.remove('np-open'); $('#np').classList.remove('open'); $('#np').setAttribute('aria-hidden', 'true'); paintTabs(); }
+/* One number says how far the player is open (0 the mini player … 1 the whole screen). The finger sets it, or it runs by itself; the cover grows out of the small one.
+   When it runs, the steps are handed to the phone at once, so nothing else that is going on can make it stutter, and it can turn round at any point. */
+let npP = 0, npRun = null, npM = null;
+const npEase = u => 1 - Math.pow(1 - u, 3.6), npNow = () => npRun ? lerp(npRun.from, npRun.to, npEase(cl01((performance.now() - npRun.t0) / npRun.ms))) : npP;
+const npRestEls = () => [...$('#np .fr').children].filter(x => !x.matches('.stage,.stage-o'));
+function npMeasure(){   // read once at the start of a move; offsets, so that running movements do not count
+  const st = $('#np .stage'), d = $('#dock'), m = $('#mini'), c = $('#mini-cv'), dy = d.offsetTop; if (!st) return null;
+  if (!m.offsetWidth) return null;   // no mini player on the screen (choosing songs, keyboard)
+  return {my: dy + m.offsetTop - 4, mx: m.offsetLeft + c.offsetLeft, mcy: dy + m.offsetTop + c.offsetTop, mw: c.offsetWidth, sx: st.offsetLeft, sy: st.offsetTop, sw: st.offsetWidth || 1};
+}
+function npLook(p){
+  const M = npM, on = $('#np').classList.contains('playing'), k = lerp(M.mw / M.sw / (on ? 1 : .93), 1, p), half = on ? 0 : (1 - p) * M.mw * .0376;   // the cover rests a little smaller while the song stands still
+  return {np: {transform: `translate3d(0,${(1 - p) * M.my}px,0)`}, bg: {opacity: cl01(p * 7)}, st: {transform: `translate3d(${(1 - p) * (M.mx - M.sx) - half}px,${(1 - p) * (M.mcy - M.my - M.sy) - half}px,0) scale(${k})`}, in: {opacity: cl01((p - .45) / .5)}, dock: {opacity: 1 - cl01(p * 3)}};
+}
+function npStop(){ npP = npNow(); npRun?.an.forEach(a => a.cancel()); npRun = null; }
+function npBegin(){ $('#app').classList.add('np-mov'); $('#mini-cv').style.visibility = 'hidden'; npM = npMeasure(); return !!npM; }
+function npRest(p){ npStop(); npP = p; npM = null; $('#app').classList.remove('np-mov'); $('#mini-cv').style.visibility = ''; for (const x of [$('#np'), $('#np .bg'), $('#dock'), ...($('#np .fr') ? [$('#np .stage'), ...npRestEls()] : [])]) if (x) x.style.transform = x.style.opacity = ''; }
+function npSet(p){ if (!npM && !npBegin()) return; npP = p; const l = npLook(p); Object.assign($('#np').style, l.np); $('#np .bg').style.opacity = l.bg.opacity; Object.assign($('#np .stage').style, l.st); Object.assign($('#dock').style, l.dock); for (const x of npRestEls()) x.style.opacity = l.in.opacity; }
+function npGo(to){
+  npStop(); const from = npP; if (calmly.matches || document.hidden || !npM && !npBegin()) return npRest(to);
+  if (Math.abs(to - from) < .002) return npRest(to);
+  const ms = (to ? 420 : 340) * Math.max(.5, Math.abs(to - from)), fr = Array.from({length: 19}, (_, i) => npLook(lerp(from, to, npEase(i / 18)))), o = {duration: ms, fill: 'both'}, an = [];
+  for (const [el, k] of [[$('#np'), 'np'], [$('#np .bg'), 'bg'], [$('#np .stage'), 'st'], [$('#dock'), 'dock'], ...npRestEls().map(x => [x, 'in'])]) an.push(el.animate(fr.map(x => x[k]), o));
+  const run = npRun = {t0: performance.now(), ms, from, to, an}; an[0].finished.then(() => { if (npRun === run) npRest(to); }).catch(() => {});
+}
+function openNp(atOnce){ if (!lastState?.item) return; closeLy(true); npOpen = true; $('#app').classList.add('np-open'); paintNp(); $('#np').classList.add('open'); $('#np').setAttribute('aria-hidden', 'false'); atOnce === true ? npRest(1) : npGo(1); tickUi(); paintTabs(); setTimeout(nbLoad, 520); }
+function closeNp(){ const was = npOpen; npOpen = false; slideOff(); $('#app').classList.remove('np-open'); $('#np').classList.remove('open'); $('#np').setAttribute('aria-hidden', 'true'); if (was || npP) npGo(0); paintTabs(); }
 const extOf = k => ((/\.([^.]+)$/.exec(k || '') || [])[1] || '').toLowerCase();
 const playAlbumOf = it => albumsByKey.get(it.ak) || {k: it.ak, cv: it.cv};
 // the small cover at once, the sharp one over it when it is there
@@ -1094,7 +1183,7 @@ function paintNp(){
   const drawn = [it.k, it.t, coverUrl(a), pref('ambient', true), lib?.ver].join('|');
   if (npDrawn !== drawn){ npDrawn = drawn;   // drawn once for each song, so opening it again costs nothing
     if (!$('#np .bg')) $('#np').innerHTML = '<div class="bg"></div><div class="fr"></div>';
-    paintBack($('#np .bg'), a);
+    paintBack($('#np .bg'), a); const old = cvGo?.k === it.k ? cvGo.stage : null, oldK = $('#np .fr').dataset.k; if (!old) slideOff();
     $('#np .fr').innerHTML = `<div class="stage" id="np-stage">${cvBig(a)}</div>
       <h2 class="one">${esc(it.t)}</h2><button class="su one" data-act="npAlbum">${esc([it.ar, it.al].filter(Boolean).join(' · '))}</button>
       <div class="ir"><div>${isEx(it.k) ? '' : starHtml(rating(it.k), 's-np', 't:' + it.k)}</div><button data-act="repeat" class="rep" aria-label="반복">${ic('repeat')}<i></i></button><button data-act="shuffle" class="sh" aria-label="셔플">${ic('shuffle')}</button></div>
@@ -1102,7 +1191,12 @@ function paintNp(){
       <div class="wave"><canvas></canvas><div class="cap"><i class="cb"></i><span class="at">0:00</span><button class="pp" data-act="toggle" aria-label="재생 / 일시정지"></button><span class="du">0:00</span></div></div>
       <small class="ou one"></small>
       <div class="bt"><button data-act="queue" aria-label="큐">${ic('queue')}</button><button data-act="npList" aria-label="재생목록에 넣기">${ic('listadd')}</button><button data-act="npAlbum" aria-label="앨범 보기">${ic('album')}</button><button data-act="npMenu" aria-label="곡 메뉴">${ic('more')}</button></div>`;
-    wvKey = '';
+    wvKey = ''; $('#np .fr').dataset.k = it.k;
+    if (cvSwipe && !cvSwipe.c.isConnected){ cvSwipe.c = $('#np-stage .cv'); cvSwipe.d = 0; cvSwipe.nb = null; }   // under a finger that is already on its way again
+    if (old) slideKeep(old);   // its cover is still sliding in: that goes on over the new one
+    if (npP > .5 && oldK && oldK !== it.k && !calmly.matches) for (const x of [$('#np h2'), $('#np .su')]) x.animate([{transform: 'translate3d(0,10px,0)', opacity: 0}, {transform: 'none', opacity: 1}], {duration: 300, delay: 40, easing: OUT, fill: 'backwards'});
+    if (npRun) npGo(npRun.to); else if (npM) npSet(npP);   // drawn anew in the middle of opening
+    if (npOpen) setTimeout(nbLoad, 520);
   }
   if (npOpen) getWave(it.k);
   $('#np').classList.toggle('playing', on);
@@ -1161,37 +1255,59 @@ $('#np').addEventListener('pointerdown', e => {
   w.addEventListener('pointermove', mv); w.addEventListener('pointerup', end); w.addEventListener('pointercancel', end);
 });
 
-// the cover: a long press opens the song menu, a sideways swipe goes to the next / previous song
+/* The cover: a long press opens the song menu, up is the lyrics, a sideways swipe the next / previous song, whose cover comes in beside it. */
+let nbQ = null, cvGo = null;   // the queue as it was last read; the cover that is sliding in
+const songAt = d => { const n = (nbQ?.qv === lastState?.qv ? nbQ.items : [])?.length || 0, p = lastState?.pos ?? -1; if (!n || p < 0) return null;
+  if (d < 0) return posNow() > 4 || p < 1 ? null : nbQ.items[p - 1];   // after a few seconds 「이전」 starts the same song again
+  return nbQ.items[p + 1] || (lastState.repeat === 'all' && !lastState.shuffle && n > 1 ? nbQ.items[0] : null); };
+function nbLoad(){ if (!npOpen || document.hidden) return; if (nbQ?.qv !== lastState?.qv) nbQ = {qv: lastState?.qv, items: queueNow().items || []}; for (const d of [1, -1]){ const it = d > 0 ? songAt(1) : nbQ.items[(lastState?.pos ?? 0) - 1]; if (it){ const i = nbQ['i' + d] = new Image(); i.src = coverUrl(playAlbumOf(it)); } } }
+function nbShow(c, d){ const it = songAt(d), st = c.parentElement; st.querySelector('.nb')?.remove(); if (!it) return null; const e = document.createElement('span'); e.className = 'cv nb'; e.innerHTML = `<img src="${coverUrl(playAlbumOf(it))}" alt="" decoding="sync" onerror="this.remove()">`; e.style.transform = 'translate3d(-200vw,0,0)'; st.append(e); return {e, k: it.k}; }
+const cvAt = (x, w) => `translate3d(${x}px,0,0) scale(${1 - .1 * Math.min(1, Math.abs(x) / w)})`;
+function slideOff(){ const s = cvGo; cvGo = null; if (!s) return; clearTimeout(s.t); s.an.forEach(a => a.cancel()); if (s.over) s.stage.remove(); else { s.stage.querySelector('.nb')?.remove(); s.c.style.transform = ''; } const n = $('#np-stage'); if (n) n.style.visibility = ''; }
+function slideKeep(st){ const n = $('#np-stage'), s = cvGo; s.over = true; st.removeAttribute('id'); st.className = 'stage-o'; st.style.cssText = `left:${n.offsetLeft}px;top:${n.offsetTop}px;width:${n.offsetWidth}px`; n.style.visibility = 'hidden'; n.after(st); clearTimeout(s.t); slideDone(s); }
+function slideDone(s){ if (!s.landed || !s.over || cvGo !== s) return; const i = $('#np-stage img'), end = () => { if (cvGo === s) slideOff(); }; if (!i || i.complete && i.naturalWidth) i ? i.decode().then(end, end) : end(); else { i.addEventListener('load', end, {once: true}); i.addEventListener('error', end, {once: true}); s.t = setTimeout(end, 1500); } }
 let cvSwipe = null, cvHold = 0;
-$('#np').addEventListener('pointerdown', e => { const c = e.target.closest('#np-stage .cv'); if (!c) return; cvSwipe = {x: e.clientX, y: e.clientY, c, moved: false}; cvSwipe.up = 0; clearTimeout(cvHold); cvHold = setTimeout(() => { if (!cvSwipe || cvSwipe.moved) return; cvSwipe = npPull = null; longFired = true; navigator.vibrate?.(12); npMenu(); }, 450); });
-$('#np').addEventListener('pointermove', e => { if (!cvSwipe) return; const dx = e.clientX - cvSwipe.x, dy = e.clientY - cvSwipe.y;
-  if (cvSwipe.up || !cvSwipe.moved && dy < -10 && -dy > Math.abs(dx)){ cvSwipe.up = Math.max(1, -dy); cvSwipe.moved = true; npPull = null; clearTimeout(cvHold); const m = cvSwipe.up; cvSwipe.c.style.transform = `translateY(${-m * .55}px)`; cvSwipe.c.style.opacity = String(1 - Math.min(.65, m / 300)); return; }
-  if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.clientY - cvSwipe.y)){ cvSwipe.moved = true; clearTimeout(cvHold); cvSwipe.c.style.transform = `translateX(${dx}px) rotate(${dx / 40}deg)`; cvSwipe.c.style.opacity = String(1 - Math.min(.6, Math.abs(dx) / 400)); } });
+$('#np').addEventListener('pointerdown', e => { const c = e.target.closest('.stage .cv, .stage-o .cv') && $('#np-stage .cv'); if (!c || !e.isPrimary) return; if (cvGo) slideOff(); cvSwipe = {x: e.clientX, y: e.clientY, c, moved: false, up: 0, dx: 0, w: c.offsetWidth + 16, v: 0, lx: e.clientX, lt: e.timeStamp}; clearTimeout(cvHold); cvHold = setTimeout(() => { if (!cvSwipe || cvSwipe.moved) return; cvSwipe = npPull = null; longFired = true; navigator.vibrate?.(12); npMenu(); }, 450); });
+$('#np').addEventListener('pointermove', e => { const s = cvSwipe; if (!s || !e.isPrimary) return; const dx = e.clientX - s.x, dy = e.clientY - s.y;
+  if (s.up || !s.moved && dy < -10 && -dy > Math.abs(dx)){ s.up = Math.max(1, -dy); s.moved = true; npPull = null; clearTimeout(cvHold); const m = s.up; s.c.style.transform = `translateY(${-m * .55}px)`; s.c.style.opacity = String(1 - Math.min(.65, m / 300)); return; }
+  if (!s.side && !(Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy))) return;
+  s.side = s.moved = true; clearTimeout(cvHold); const dt = e.timeStamp - s.lt; if (dt > 0){ s.v = s.v * .4 + (e.clientX - s.lx) / dt * .6; s.lx = e.clientX; s.lt = e.timeStamp; }
+  s.dx = dx; const d = dx < 0 ? 1 : -1; if (s.d !== d){ s.d = d; s.nb = nbShow(s.c, d); }
+  const x = s.nb ? dx : dx * .6; s.c.style.transform = cvAt(x, s.w); if (s.nb) s.nb.e.style.transform = cvAt(x + d * s.w, s.w); });
 ['pointerup', 'pointercancel'].forEach(t => $('#np').addEventListener(t, e => {
-  clearTimeout(cvHold); if (!cvSwipe) return; const {c, x, moved, up} = cvSwipe, dx = e.clientX - x; cvSwipe = null;
+  clearTimeout(cvHold); const s = cvSwipe; if (!s || !e.isPrimary) return; const {c, moved, up, dx, d, nb} = s; cvSwipe = null;
   if (!moved) return;
   longFired = true;   // no tap after a swipe
   if (up){ if (t === 'pointerup' && up > 60) openLy(true); c.animate([{transform: c.style.transform, opacity: c.style.opacity}, {transform: 'none', opacity: 1}], {duration: 220, easing: 'ease-out'}); c.style.transform = c.style.opacity = ''; return; }
-  if (Math.abs(dx) > 80){ c.animate([{transform: c.style.transform, opacity: c.style.opacity}, {transform: `translateX(${dx > 0 ? 120 : -120}%)`, opacity: 0}], {duration: 180, easing: 'ease-in', fill: 'forwards'}); cmd(dx < 0 ? 'next' : 'prev');
-    setTimeout(() => { if (c.isConnected){ c.getAnimations().forEach(x => x.cancel()); c.style.transform = ''; c.style.opacity = ''; } }, 600); }   // the same song starts again (first song, or the only one): the cover comes back
-  else { c.animate([{transform: c.style.transform}, {transform: 'none'}], {duration: 200, easing: 'ease-out'}); c.style.transform = ''; c.style.opacity = ''; }
+  const v = e.timeStamp - s.lt > 90 ? 0 : s.v, going = t === 'pointerup' && (Math.abs(dx) > 80 && v * d < .3 || Math.abs(dx) > 24 && -v * d > .45), o = {duration: calmly.matches ? 0 : going ? 320 : 240, easing: OUT, fill: 'both'}, st = c.parentElement;
+  const to = (el, x) => el.animate([{transform: el.style.transform}, {transform: x ? cvAt(x, s.w) : 'translate3d(0,0,0) scale(1)'}], o);
+  if (!going || !nb){   // stays; or the same song from its start, or nothing known to come: the cover swings back
+    const an = [to(c, 0)]; if (nb) an.push(to(nb.e, d * s.w)); const S = cvGo = {stage: st, c, an, k: null, t: 0}; an[0].finished.then(() => { if (cvGo === S) slideOff(); }).catch(() => {}); if (going) cmd(d > 0 ? 'next' : 'prev'); return; }
+  const S = cvGo = {stage: st, c, k: nb.k, an: [to(c, -d * s.w), to(nb.e, 0)], t: 0, landed: false, over: false};
+  S.an[1].finished.then(() => { S.landed = true; if (cvGo !== S) return; if (S.over) slideDone(S); }).catch(() => {}); S.t = setTimeout(() => { if (cvGo === S && !S.over) slideOff(); }, 2500);   // the phone did not follow: back to the song that plays
+  cmd(d > 0 ? 'next' : 'prev');
 }));
-// pulling the player down closes it; pulling the mini player up opens it
+// pulling the player down closes it; pulling the mini player up opens it: both follow the finger
 let npPull = null;
-$('#np').addEventListener('pointerdown', e => { if (e.isPrimary && !e.target.closest('.stars.live')) npPull = {x: e.clientX, y: e.clientY, t: performance.now(), on: false, dy: 0}; });
-$('#np').addEventListener('pointermove', e => {
+// on the way up a finger may still land beside it: that counts too
+document.addEventListener('pointerdown', e => { if (npOpen && $('#sheet').hidden && e.isPrimary && !e.target.closest('.stars.live,#sheet,#sheet-bg')) npPull = {x: e.clientX, y: e.clientY, t: performance.now(), on: false, dy: 0}; });
+document.addEventListener('pointermove', e => {
   const n = npPull; if (!n || !e.isPrimary) return; const dx = e.clientX - n.x, dy = e.clientY - n.y;
-  if (!n.on){ if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) || dy < -14){ npPull = null; return; } if (dy < 10 || dy < Math.abs(dx)) return; n.on = true; n.y += 10; cvSwipe = null; clearTimeout(cvHold); longFired = true; $('#np').style.transition = 'none'; }
-  n.dy = Math.max(0, e.clientY - n.y); $('#np').style.transform = `translateY(${n.dy}px)`; });
-['pointerup', 'pointercancel'].forEach(t => $('#np').addEventListener(t, () => { const n = npPull; npPull = null; if (!n?.on) return;
-  const el = $('#np'), quick = n.dy > 40 && n.dy / (performance.now() - n.t) > .55; el.offsetHeight; el.style.transition = ''; el.style.transform = '';
-  if (t === 'pointerup' && (n.dy > innerHeight * .2 || quick)) closeNp(); }));
+  if (!n.on){ if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) || dy < -14){ npPull = null; return; } if (dy < 10 || dy < Math.abs(dx)) return; n.on = true; n.y += 10; cvSwipe = null; clearTimeout(cvHold); longFired = true; npStop(); n.p = npP; }
+  n.dy = Math.max(0, e.clientY - n.y); npSet(cl01(n.p - n.dy / (innerHeight * .8))); });
+['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { const n = npPull; npPull = null; if (!n?.on || !npOpen) return;
+  const quick = n.dy > 40 && n.dy / (performance.now() - n.t) > .55;
+  if (t === 'pointerup' && (n.dy > innerHeight * .2 || quick)) closeNp(); else npGo(1); }));
 let miniY = null;
-$('#mini').addEventListener('pointerdown', e => { miniY = e.clientY; });
-$('#mini').addEventListener('pointermove', e => { if (miniY != null && miniY - e.clientY > 22){ miniY = null; longFired = true; openNp(); } });
+$('#mini').addEventListener('pointerdown', e => { miniY = e.isPrimary ? {y: e.clientY, on: false, v: 0, ly: e.clientY, lt: e.timeStamp} : null; });
+$('#mini').addEventListener('pointermove', e => {
+  const n = miniY; if (!n || !e.isPrimary || npOpen) return; const up = n.y - e.clientY;
+  if (!n.on){ if (up < 10 || !lastState?.item) return; n.on = true; n.y -= 10; longFired = true; $('#mini').setPointerCapture(e.pointerId); npStop(); paintNp(); if (!npM && !npBegin()){ miniY = null; return openNp(); } n.p = npP; }
+  const dt = e.timeStamp - n.lt; if (dt > 0){ n.v = n.v * .4 + (n.ly - e.clientY) / dt * .6; n.ly = e.clientY; n.lt = e.timeStamp; }
+  npSet(cl01(n.p + (n.y - e.clientY) / (npM.my * .85))); });
 // opened when the finger leaves, not at the click: right after a flick the browser holds the click back
-$('#mini').addEventListener('pointerup', e => { const y = miniY; miniY = null; if (y == null || Math.abs(e.clientY - y) > 12 || e.target.closest('button') || e.pointerType === 'mouse') return; longFired = true; openNp(); });
-$('#mini').addEventListener('pointercancel', () => { miniY = null; });
+$('#mini').addEventListener('pointerup', e => { const n = miniY; miniY = null; if (!n) return; if (n.on) return npP > .22 && n.v > -.3 || n.v > .35 ? openNp() : npGo(0); if (Math.abs(e.clientY - n.y) > 12 || e.target.closest('button') || e.pointerType === 'mouse') return; longFired = true; openNp(); });
+$('#mini').addEventListener('pointercancel', () => { const n = miniY; miniY = null; if (n?.on) npGo(0); });
 // the menu of the song that is playing
 function npMenu(){
   const it = lastState?.item; if (!it) return; const k = it.k, b = (m, i, l) => `<button data-s="${m}">${ic(i)}<span>${l}</span></button>`;
@@ -1209,7 +1325,7 @@ function infoSheet(k){
 let lyOpen = false, lyFrom = false;   // lyFrom: opened from the player, so closing goes back there
 let lyT = 0;
 // away at once, without sliding: the lyrics are over it
-function hideNp(){ npOpen = false; const n = $('#np'); $('#app').classList.remove('np-open'); n.setAttribute('aria-hidden', 'true'); setTimeout(() => { if (npOpen) return; n.style.transition = 'none'; n.classList.remove('open'); n.offsetHeight; n.style.transition = ''; }, 240); }
+function hideNp(){ npOpen = false; slideOff(); const n = $('#np'); $('#app').classList.remove('np-open'); n.setAttribute('aria-hidden', 'true'); npRest(1); setTimeout(() => { if (npOpen) return; n.classList.remove('open'); npRest(0); }, 240); }
 function openLy(from = npOpen){
   const it = lastState?.item; if (!it) return;
   const over = npOpen, el = $('#lyv'); if (over) hideNp(); lyOpen = true; lyFrom = from; clearTimeout(lyT); el.style.pointerEvents = ''; el.getAnimations().forEach(x => x.cancel()); $('#app').classList.add('ly-open');
@@ -1231,8 +1347,8 @@ function paintLyDock(){
 function closeLy(){ if (!lyOpen) return; lyOpen = false; $('#app').classList.remove('ly-open'); $('#lyv').hidden = true; $('#lyv .fr').innerHTML = ''; }
 function lyBack(){
   if (!lyFrom || !lyOpen) return closeLy();
-  const el = $('#lyv'), n = $('#np'); lyOpen = false; $('#app').classList.remove('ly-open');
-  n.style.transition = 'none'; openNp(); n.style.transition = 'none'; n.offsetHeight; n.style.transition = '';
+  const el = $('#lyv'); lyOpen = false; $('#app').classList.remove('ly-open');
+  openNp(true);
   el.animate([{transform: 'none', opacity: 1}, {transform: 'translateY(26%)', opacity: 0}], {duration: 210, easing: 'cubic-bezier(.4,0,.8,.4)', fill: 'forwards'});
   el.style.pointerEvents = 'none';   // a touch now is meant for the player
   lyT = setTimeout(() => { if (lyOpen) return; el.hidden = true; $('#lyv .fr').innerHTML = ''; el.getAnimations().forEach(x => x.cancel()); }, 215);
@@ -1307,9 +1423,12 @@ $('#lyv').addEventListener('pointerdown', e => {
 
 /* ---------- sheets (menus at the bottom) ---------- */
 let sheetT = 0;
-function openSheet(html, kind){ document.querySelectorAll('.sheet-o,.bg-o').forEach(x => x.remove()); $('#app').classList.remove('card-open'); $('#sheet').className = kind || ''; $('#sheet').innerHTML = (kind ? '' : '<div class="grab"></div>') + html; $('#sheet').hidden = $('#sheet-bg').hidden = false; $('#sheet').onclick = null; $('#sheet').style.top = $('#sheet').style.transformOrigin = ''; document.querySelector('.hot')?.classList.remove('hot');
+function openSheet(html, kind){ document.querySelectorAll('.sheet-o,.bg-o').forEach(x => x.remove()); $('#app').classList.remove('card-open'); $('#sheet').className = kind || ''; $('#sheet').innerHTML = (kind ? '' : '<div class="grab"></div>') + html; $('#sheet').hidden = $('#sheet-bg').hidden = false; $('#sheet').onclick = null; sink(!kind && !npOpen && !lyOpen); $('#sheet').style.top = $('#sheet').style.transformOrigin = ''; document.querySelector('.hot')?.classList.remove('hot');
   // the tap that opened it must not count as a tap on it
   clearTimeout(sheetT); for (const x of ['#sheet', '#sheet-bg']) $(x).style.pointerEvents = 'none'; sheetT = setTimeout(() => { for (const x of ['#sheet', '#sheet-bg']) $(x).style.pointerEvents = ''; }, 120); }
+// the screen behind steps back a little while a sheet is up
+let sinkAn = null;
+function sink(on){ const v = $('#view'), was = $('#app').classList.contains('sunk'); if (on && was) return; if (on) sinkAn?.cancel(); if (on && !v.querySelector('.cta,.tdb,.two,.sf')) $('#app').style.setProperty('--so', Math.round(scrollY + innerHeight * .46) + 'px'); else on = false; if (was && !on && !calmly.matches){ const O = {transformOrigin: '50% ' + $('#app').style.getPropertyValue('--so')}; sinkAn = v.animate([{transform: 'scale(.94)', ...O}, {transform: 'none', ...O}], {duration: 280, easing: OUT}); } $('#app').classList.toggle('sunk', on); }
 function sheetOut(){
   const el = $('#sheet'); if (el.hidden || calmly.matches) return;
   const o = el.cloneNode(true), b = $('#sheet-bg').cloneNode(), dark = getComputedStyle($('#sheet-bg')).backgroundColor, card = el.classList.contains('card'), pop = el.classList.contains('pop'); o.removeAttribute('id'); o.classList.add('sheet-o'); b.removeAttribute('id'); b.className = 'bg-o'; b.style.background = dark;
@@ -1317,7 +1436,7 @@ function sheetOut(){
   b.animate([{opacity: 1}, {opacity: 0}], {duration: 190, fill: 'forwards'});
   o.animate(pop ? [{opacity: 1}, {transform: 'scale(.9)', opacity: 0}] : card ? [{opacity: 1}, {transform: 'translateY(-50%) scale(.94)', opacity: 0}] : [{transform: 'none'}, {transform: 'translateY(100%)'}], {duration: pop ? 110 : card ? 150 : 210, easing: 'cubic-bezier(.4,0,.7,.4)', fill: 'forwards'}).finished.then(() => { o.remove(); b.remove(); }).catch(() => {});
 }
-function closeSheet(){ $('#app').classList.remove('card-open'); document.querySelector('.hot')?.classList.remove('hot'); if (moving === 'queue') moving = ''; sheetOut(); $('#sheet').hidden = $('#sheet-bg').hidden = true; $('#sheet').innerHTML = ''; }
+function closeSheet(){ sink(false); $('#app').classList.remove('card-open'); document.querySelector('.hot')?.classList.remove('hot'); if (moving === 'queue') moving = ''; sheetOut(); $('#sheet').hidden = $('#sheet-bg').hidden = true; $('#sheet').innerHTML = ''; }
 $('#sheet-bg').onclick = closeSheet;
 function trackDo(m, k, it){
   const a = tracks.get(k)?.a || playAlbumOf(it);
@@ -1715,9 +1834,9 @@ document.addEventListener('click', e => {
   const mo = t.closest('[data-more]'); if (mo) return trackMenu(mo.dataset.more, mo);
   const pa = t.closest('[data-playalb]'); if (pa){ const a = albumsByKey.get(pa.dataset.playalb); if (a) playList(songsOf(a), 0, false); return; }
   const dl = t.closest('[data-del]'); if (dl){ const a = albumsByKey.get(dl.dataset.del); if (a) removeLocal(a.tracks.map(x => x.k), a.t); return; }
-  const al = t.closest('[data-album]'); if (al) return go({v: 'album', k: al.dataset.album});
-  const fo = t.closest('[data-folder]'); if (fo) return go({v: 'folder', path: fo.dataset.folder.split('/')});
-  const li = t.closest('[data-list]'); if (li) return go({v: 'list', id: li.dataset.list});
+  const al = t.closest('[data-album]'); if (al) return go({v: 'album', k: al.dataset.album}, al);
+  const fo = t.closest('[data-folder]'); if (fo) return go({v: 'folder', path: fo.dataset.folder.split('/')}, fo);
+  const li = t.closest('[data-list]'); if (li) return go({v: 'list', id: li.dataset.list}, li);
   const pl = t.closest('[data-play]'); if (pl && !t.closest('#np')) return playTrackIn(pl.dataset.play, pl.dataset.ctx, pl);
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'q') e.target.blur(); });
