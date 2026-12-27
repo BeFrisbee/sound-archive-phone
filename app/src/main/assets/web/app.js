@@ -1140,7 +1140,6 @@ function tickUi(){
 }
 requestAnimationFrame(tickUi);
 $('#mini-pp').onclick = e => { e.stopPropagation(); if (!lastState?.item) return; if (!lastState.playing && !local.has(nowKey())) okToStream([{k: nowKey()}]).then(ok => ok && cmd('toggle')); else cmd('toggle'); };
-$('#mini-nx').innerHTML = icf('next'); $('#mini-nx').onclick = e => { e.stopPropagation(); cmd('next'); };
 $('#mini').onclick = () => { if (!npOpen) openNp(); };
 
 /* the player: a big cover over its own blurred colours, and the song's sound wave running under the play button */
@@ -1159,7 +1158,7 @@ function npLook(p){
   return {np: {transform: `translate3d(0,${(1 - p) * M.my}px,0)`}, bg: {opacity: cl01(p * 7)}, st: {transform: `translate3d(${(1 - p) * (M.mx - M.sx) - half}px,${(1 - p) * (M.mcy - M.my - M.sy) - half}px,0) scale(${k})`}, in: {opacity: cl01((p - .45) / .5)}, dock: {opacity: 1 - cl01(p * 3)}};
 }
 function npStop(){ npP = npNow(); npRun?.an.forEach(a => a.cancel()); npRun = null; }
-function npBegin(){ $('#app').classList.add('np-mov'); $('#mini-cv').style.visibility = 'hidden'; npM = npMeasure(); return !!npM; }
+function npBegin(){ miniOff(); $('#app').classList.add('np-mov'); $('#mini-cv').style.visibility = 'hidden'; npM = npMeasure(); return !!npM; }
 function npRest(p){ npStop(); npP = p; npM = null; $('#app').classList.remove('np-mov'); $('#mini-cv').style.visibility = ''; for (const x of [$('#np'), $('#np .bg'), $('#dock'), ...($('#np .fr') ? [$('#np .stage'), ...npRestEls()] : [])]) if (x) x.style.transform = x.style.opacity = ''; }
 function npSet(p){ if (!npM && !npBegin()) return; npP = p; const l = npLook(p); Object.assign($('#np').style, l.np); $('#np .bg').style.opacity = l.bg.opacity; Object.assign($('#np .stage').style, l.st); Object.assign($('#dock').style, l.dock); for (const x of npRestEls()) x.style.opacity = l.in.opacity; }
 function npGo(to){
@@ -1267,7 +1266,8 @@ let nbQ = null, cvGo = null;   // the queue as it was last read; the cover that 
 const songAt = d => { const n = (nbQ?.qv === lastState?.qv ? nbQ.items : [])?.length || 0, p = lastState?.pos ?? -1; if (!n || p < 0) return null;
   if (d < 0) return posNow() > 4 || p < 1 ? null : nbQ.items[p - 1];   // after a few seconds 「이전」 starts the same song again
   return nbQ.items[p + 1] || (lastState.repeat === 'all' && !lastState.shuffle && n > 1 ? nbQ.items[0] : null); };
-function nbLoad(){ if (!npOpen || document.hidden) return; if (nbQ?.qv !== lastState?.qv) nbQ = {qv: lastState?.qv, items: queueNow().items || []}; for (const d of [1, -1]){ const it = d > 0 ? songAt(1) : nbQ.items[(lastState?.pos ?? 0) - 1]; if (it){ const i = nbQ['i' + d] = new Image(); i.src = coverUrl(playAlbumOf(it)); } } }
+const nbRead = () => { if (nbQ?.qv !== lastState?.qv) nbQ = {qv: lastState?.qv, items: queueNow().items || []}; };
+function nbLoad(){ if (!npOpen || document.hidden) return; nbRead(); for (const d of [1, -1]){ const it = d > 0 ? songAt(1) : nbQ.items[(lastState?.pos ?? 0) - 1]; if (it){ const i = nbQ['i' + d] = new Image(); i.src = coverUrl(playAlbumOf(it)); } } }
 function nbShow(c, d){ const it = songAt(d), st = c.parentElement; st.querySelector('.nb')?.remove(); if (!it) return null; const e = document.createElement('span'); e.className = 'cv nb'; e.innerHTML = `<img src="${coverUrl(playAlbumOf(it))}" alt="" decoding="sync" onerror="this.remove()">`; e.style.transform = 'translate3d(-200vw,0,0)'; st.append(e); return {e, k: it.k}; }
 const cvAt = (x, w) => `translate3d(${x}px,0,0) scale(${1 - .1 * Math.min(1, Math.abs(x) / w)})`;
 function slideOff(){ const s = cvGo; cvGo = null; if (!s) return; clearTimeout(s.t); s.an.forEach(a => a.cancel()); if (s.over) s.stage.remove(); else { s.stage.querySelector('.nb')?.remove(); s.c.style.transform = ''; } const n = $('#np-stage'); if (n) n.style.visibility = ''; }
@@ -1305,16 +1305,38 @@ document.addEventListener('pointermove', e => {
 ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { const n = npPull; npPull = null; if (!n?.on || !npOpen) return;
   const quick = n.dy > 40 && n.dy / (performance.now() - n.t) > .55;
   if (t === 'pointerup' && (n.dy > innerHeight * .2 || quick)) closeNp(); else npGo(1); }));
-let miniY = null;
-$('#mini').addEventListener('pointerdown', e => { miniY = e.isPrimary ? {y: e.clientY, on: false, v: 0, ly: e.clientY, lt: e.timeStamp} : null; });
+/* the mini player: up opens the player, sideways goes to the next / previous song, whose name comes in beside this one */
+let miniY = null, miniGo = null;
+const miniParts = () => [$('#mini-cv'), $('#mini > p')];
+const miniCopy = (cls, src, t, sub) => { const e = document.createElement('div'); e.className = 'mnb ' + cls; e.innerHTML = `<span class="cv">${src ? `<img src="${src}" alt="" decoding="sync" onerror="this.remove()">` : ''}</span><p><b>${esc(t)}</b><span>${esc(sub)}</span></p>`; $('#mini').append(e); return e; };
+const miniX = x => `translate3d(${x}px,0,0)`;
+function miniOff(){ const g = miniGo; miniGo = null; if (g){ clearTimeout(g.t); g.an.forEach(a => a.cancel()); } $('#mini').classList.remove('sl'); $('#mini').querySelectorAll('.mnb').forEach(e => e.remove()); for (const e of miniParts()) e.style.transform = ''; }
+function miniSide(n, dx){
+  const d = dx < 0 ? 1 : -1; if (n.d !== d){ n.d = d; $('#mini').querySelectorAll('.mnb').forEach(e => e.remove()); const it = songAt(d); n.nb = it ? {k: it.k, e: miniCopy('', coverUrl(playAlbumOf(it)) + '&s=1', it.t, [it.ar, it.al].filter(Boolean).join(' · '))} : null; }
+  n.dx = dx; const x = n.x = n.nb ? dx : dx * .35; for (const e of miniParts()) e.style.transform = miniX(x); if (n.nb) n.nb.e.style.transform = miniX(x + d * n.w);
+}
+function miniSideEnd(n, ok){
+  const {d, nb, x, w} = n, going = ok && (Math.abs(n.dx) > w * .24 && n.vx * d < .3 || Math.abs(n.dx) > 20 && -n.vx * d > .4), o = {duration: calmly.matches ? 0 : going ? 280 : 220, easing: OUT, fill: 'both'}, g = miniGo = {an: [], t: 0};
+  const to = (e, a, b) => { const m = e.animate([{transform: miniX(a)}, {transform: miniX(b)}], o); g.an.push(m); return m.finished; };
+  if (!going || !nb){ if (nb) to(nb.e, x + d * w, d * w); Promise.all(miniParts().map(e => to(e, x, 0))).then(() => { if (miniGo === g) miniOff(); }).catch(() => {}); }   // stays, or the same song from its start
+  else {   // the two names slide as copies; the real one is written meanwhile and shown when they are there
+    const it = lastState.item, old = miniCopy('', $('#mini-cv').dataset.src, it.t, $('#mini-s').textContent), was = Date.now(); $('#mini').classList.add('sl'); for (const e of miniParts()) e.style.transform = '';
+    to(old, x, -d * w); to(nb.e, x + d * w, 0).then(function wait(){ if (miniGo !== g) return; if (nowKey() === nb.k || Date.now() - was > 2500) miniOff(); else g.t = setTimeout(wait, 60); }).catch(() => {}); }
+  if (going) cmd(d > 0 ? 'next' : 'prev');
+}
+$('#mini').addEventListener('pointerdown', e => { if (!e.isPrimary){ miniY = null; return; } miniOff(); nbRead(); miniY = {y: e.clientY, x0: e.clientX, on: false, v: 0, ly: e.clientY, lt: e.timeStamp, vx: 0, lx: e.clientX, w: $('#mini').offsetWidth}; });
 $('#mini').addEventListener('pointermove', e => {
-  const n = miniY; if (!n || !e.isPrimary || npOpen) return; const up = n.y - e.clientY;
-  if (!n.on){ if (up < 10 || !lastState?.item) return; n.on = true; n.y -= 10; longFired = true; $('#mini').setPointerCapture(e.pointerId); npStop(); paintNp(); if (!npM && !npBegin()){ miniY = null; return openNp(); } n.p = npP; }
-  const dt = e.timeStamp - n.lt; if (dt > 0){ n.v = n.v * .4 + (n.ly - e.clientY) / dt * .6; n.ly = e.clientY; n.lt = e.timeStamp; }
+  const n = miniY; if (!n || !e.isPrimary || npOpen) return; const up = n.y - e.clientY, dx = e.clientX - n.x0, dt = e.timeStamp - n.lt;
+  if (dt > 0){ n.v = n.v * .4 + (n.ly - e.clientY) / dt * .6; n.vx = n.vx * .4 + (e.clientX - n.lx) / dt * .6; n.ly = e.clientY; n.lx = e.clientX; n.lt = e.timeStamp; }
+  if (n.h) return miniSide(n, dx - n.h * 10);
+  if (!n.on){
+    if (!lastState?.item) return;
+    if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(up)){ n.h = Math.sign(dx); longFired = true; $('#mini').setPointerCapture(e.pointerId); return miniSide(n, dx - n.h * 10); }
+    if (up < 10 || up < Math.abs(dx)) return; n.on = true; n.y -= 10; longFired = true; $('#mini').setPointerCapture(e.pointerId); npStop(); paintNp(); if (!npM && !npBegin()){ miniY = null; return openNp(); } n.p = npP; }
   npSet(cl01(n.p + (n.y - e.clientY) / (npM.my * .85))); });
 // opened when the finger leaves, not at the click: right after a flick the browser holds the click back
-$('#mini').addEventListener('pointerup', e => { const n = miniY; miniY = null; if (!n) return; if (n.on) return npP > .22 && n.v > -.3 || n.v > .35 ? openNp() : npGo(0); if (Math.abs(e.clientY - n.y) > 12 || e.target.closest('button') || e.pointerType === 'mouse') return; longFired = true; openNp(); });
-$('#mini').addEventListener('pointercancel', () => { const n = miniY; miniY = null; if (n?.on) npGo(0); });
+$('#mini').addEventListener('pointerup', e => { const n = miniY; miniY = null; if (!n) return; if (n.h){ if (e.timeStamp - n.lt > 90) n.vx = 0; return miniSideEnd(n, true); } if (n.on) return npP > .22 && n.v > -.3 || n.v > .35 ? openNp() : npGo(0); if (Math.hypot(e.clientX - n.x0, e.clientY - n.y) > 12 || e.target.closest('button') || e.pointerType === 'mouse') return; longFired = true; openNp(); });
+$('#mini').addEventListener('pointercancel', () => { const n = miniY; miniY = null; if (n?.h) miniSideEnd(n, false); else if (n?.on) npGo(0); });
 // the menu of the song that is playing
 function npMenu(){
   const it = lastState?.item; if (!it) return; const k = it.k, b = (m, i, l) => `<button data-s="${m}">${ic(i)}<span>${l}</span></button>`;

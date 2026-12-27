@@ -231,7 +231,11 @@ mark{background:none;color:var(--acc)}
 #mini .ln{position:absolute;left:0;bottom:0;height:2px;width:100%;transform:scaleX(0);transform-origin:0 0;background:var(--acc)}
 .ib{width:46px;height:52px;display:grid;place-items:center;flex:none}
 .ib svg.i{width:22px;height:22px}
-#mini-pp{color:var(--acc);margin-right:-6px}
+#mini-pp{color:var(--acc);position:relative;z-index:1;align-self:stretch;height:auto;width:52px;background:var(--panel2)}   /* names slide under it */
+#mini-pp::before{content:"";position:absolute;right:100%;top:0;bottom:0;width:16px;background:linear-gradient(90deg,transparent,var(--panel2))}
+#mini .ln{z-index:2}#mini :is(p,#mini-cv){will-change:transform}
+#mini .mnb{position:absolute;left:8px;right:54px;top:0;bottom:0;display:flex;align-items:center;gap:11px}
+#mini.sl>:is(#mini-cv,p){opacity:0}
 .tb{display:grid;grid-template-columns:repeat(5,1fr);height:54px;margin-top:3px}
 .tb button{display:grid;justify-items:center;align-content:center;gap:3px;font-size:11px;font-weight:550;color:var(--dim)}
 .tb .on{color:var(--acc)}
