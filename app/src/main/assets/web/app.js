@@ -389,7 +389,7 @@ $('#selact').addEventListener('click', e => { const b = e.target.closest('[data-
   const m = b.dataset.sa, ks = selKeys(), ts = ks.map(k => tracks.get(k)).filter(Boolean);
   if (m === 'next' || m === 'end'){
     const l = libFrom === 'cache' ? ts.filter(t => local.has(t.k)) : ts; if (!l.length) return toast('폰에 없는 곡이에요. PC에 연결되면 들을 수 있어요', 3500);
-    if (!lastState?.item) playList(l); else { cmd(m === 'next' ? 'addNext' : 'addEnd', JSON.stringify(l.map(itemOf))); toast(m === 'next' ? `${l.length}곡을 다음에 재생해요` : `큐 끝에 ${l.length}곡을 넣었어요`); }
+    cmd(m === 'next' ? 'addNext' : 'addEnd', JSON.stringify(l.map(itemOf))); toast(m === 'next' ? `${l.length}곡을 다음에 재생해요` : `큐에 ${l.length}곡을 넣었어요`);
     return endSel(); }
   if (m === 'list') return listPick(ks, endSel);
   if (m === 'del') return removeLocal(ks, '', endSel);
@@ -472,7 +472,7 @@ VIEWS.home = () => {
   if (off) h += `<p class="note">${local.size ? `폰에 있는 ${local.size}곡을 들을 수 있어요.` : '폰에 받아 둔 곡이 없어요. PC에 연결되면 앨범을 폰에 받을 수 있어요.'}</p>`;
   if (today){ const v = rating(today.k), done = v > 0 || isEx(today.k);
     h += `<div class="today${done ? ' done' : ''}${away(today)}" role="button" data-play="${esc(today.k)}" data-ctx="album" data-long="track">${cvHtml(today.a, '', 2)}<div class="tx"><small>오늘의 곡${done ? ' · 평가 완료' : ''}</small><b class="one">${esc(today.t)}</b><span class="s one">${esc([today.ar, today.a.t].filter(Boolean).join(' · '))}</span>${isEx(today.k) ? '' : starHtml(v, 's-day', 't:' + today.k)}</div><span class="pc" id="today-pp">${icf(todayOn() ? 'pause' : 'play')}</span></div>`; }
-  h += `<div class="qa"><button data-act="queue">${ic('queue')}<p><b>재생 큐</b><span id="qa-n">${qaText()}</span></p></button><button data-act="tab:lists">${ic('list')}<p><b>재생목록</b><span>${lib.lists.length ? lib.lists.length + '개' : '아직 없음'}</span></p></button></div>`;
+  h += `<div class="qa"><button data-act="queue">${ic('queue')}<p><b>큐</b><span id="qa-n">${qaText()}</span></p></button><button data-act="tab:lists">${ic('list')}<p><b>재생목록</b><span>${lib.lists.length ? lib.lists.length + '개' : '아직 없음'}</span></p></button></div>`;
   const rec = recentAlbums(20);
   if (rec.length) h += `<div class="sec"><b>최근 들은 앨범</b></div><div class="car">${rec.map(([a, d]) => albCard(a, a.ar || agoText(d))).join('')}</div>`;
   // a tap picks the ranking; a swipe goes through its periods
@@ -480,7 +480,7 @@ VIEWS.home = () => {
   h += rankTabs(homeRank) + `<div class="pad">${perRow(kind)}</div><div class="pgs" id="pgs">${(byPer(kind) ? PERS.map(p => p[0]) : [rankPer]).map(per => `<div class="pg">${rankRows(kind, rankItems(kind, per, false).slice(0, 10), false, false, per)}</div>`).join('')}</div>`;
   return h;
 };
-const qaText = () => lastState?.n ? lastState.n + '곡' : '비어 있음';
+const qaText = () => { const n = lastState?.n || 0, w = lastState?.nl || 0; return !n ? '비어 있음' : w && w < n ? `${n}곡 · 남은 ${w}곡` : n + '곡'; };
 const todayOn = () => !!today && nowKey() === today.k && !!(lastState.playing || lastState.buffering);
 /* ---------- ranking: the same four as on the PC ---------- */
 const RANKS = [['songs', '많이 들은 곡'], ['albums', '많이 들은 앨범'], ['rated', '곡 별점'], ['arated', '앨범 별점']];
@@ -947,7 +947,7 @@ const listSub = l => { const ts = l.items.map(k => tracks.get(k)).filter(Boolean
 VIEWS.lists = () => {
   let h = headBig('재생목록', icb('newList', 'plus', '새 재생목록'));
   const q = queueNow();
-  h += `<div class="rows"><button class="row" data-act="queue"><span class="cv qi">${ic('queue')}</span><p><b>지금 재생 큐</b><span>${q.items.length}곡</span></p></button>`;
+  h += `<div class="rows"><button class="row" data-act="queue"><span class="cv qi">${ic('queue')}</span><p><b>큐</b><span>${q.items.length ? q.items.length + '곡' : '비어 있음'}</span></p></button>`;
   if (!lib) return h + '</div>' + noLib();
   h += lib.lists.map(l => `<button class="row" data-list="${esc(l.id)}"${canEdit() ? ' data-long="list"' : ''}>${cvHtml(l.items.map(k => tracks.get(k)).find(Boolean)?.a)}<p><b class="one">${esc(l.name)}</b><span class="one">${listSub(l)}</span></p><i class="ch">${ic('right')}</i></button>`).join('') + '</div>';
   if (!lib.lists.length) h += `<p class="empty">PC에서 만든 재생목록이 여기 나와요.</p>`;
@@ -1262,12 +1262,10 @@ $('#np').addEventListener('pointerdown', e => {
 });
 
 /* The cover: a long press opens the song menu, up is the lyrics, a sideways swipe the next / previous song, whose cover comes in beside it. */
-let nbQ = null, cvGo = null;   // the queue as it was last read; the cover that is sliding in
-const songAt = d => { const n = (nbQ?.qv === lastState?.qv ? nbQ.items : [])?.length || 0, p = lastState?.pos ?? -1; if (!n || p < 0) return null;
-  if (d < 0) return posNow() > 4 || p < 1 ? null : nbQ.items[p - 1];   // after a few seconds 「이전」 starts the same song again
-  return nbQ.items[p + 1] || (lastState.repeat === 'all' && !lastState.shuffle && n > 1 ? nbQ.items[0] : null); };
-const nbRead = () => { if (nbQ?.qv !== lastState?.qv) nbQ = {qv: lastState?.qv, items: queueNow().items || []}; };
-function nbLoad(){ if (!npOpen || document.hidden) return; nbRead(); for (const d of [1, -1]){ const it = d > 0 ? songAt(1) : nbQ.items[(lastState?.pos ?? 0) - 1]; if (it){ const i = nbQ['i' + d] = new Image(); i.src = coverUrl(playAlbumOf(it)); } } }
+let nbQ = null, cvGo = null;   // the covers beside this one, kept loaded; the cover that is sliding in
+// the player says itself what comes next and what was before; after a few seconds 「이전」 starts the same song again
+const songAt = d => d > 0 ? lastState?.nx || null : posNow() > 4 ? null : lastState?.pv || null;
+function nbLoad(){ if (!npOpen || document.hidden) return; nbQ = [lastState?.nx, lastState?.pv].filter(Boolean).map(it => { const i = new Image(); i.src = coverUrl(playAlbumOf(it)); return i; }); }
 function nbShow(c, d){ const it = songAt(d), st = c.parentElement; st.querySelector('.nb')?.remove(); if (!it) return null; const e = document.createElement('span'); e.className = 'cv nb'; e.innerHTML = `<img src="${coverUrl(playAlbumOf(it))}" alt="" decoding="sync" onerror="this.remove()">`; e.style.transform = 'translate3d(-200vw,0,0)'; st.append(e); return {e, k: it.k}; }
 const cvAt = (x, w) => `translate3d(${x}px,0,0) scale(${1 - .1 * Math.min(1, Math.abs(x) / w)})`;
 function slideOff(){ const s = cvGo; cvGo = null; if (!s) return; clearTimeout(s.t); s.an.forEach(a => a.cancel()); if (s.over) s.stage.remove(); else { s.stage.querySelector('.nb')?.remove(); s.c.style.transform = ''; } const n = $('#np-stage'); if (n) n.style.visibility = ''; }
@@ -1324,7 +1322,7 @@ function miniSideEnd(n, ok){
     to(old, x, -d * w); to(nb.e, x + d * w, 0).then(function wait(){ if (miniGo !== g) return; if (nowKey() === nb.k || Date.now() - was > 2500) miniOff(); else g.t = setTimeout(wait, 60); }).catch(() => {}); }
   if (going) cmd(d > 0 ? 'next' : 'prev');
 }
-$('#mini').addEventListener('pointerdown', e => { if (!e.isPrimary){ miniY = null; return; } miniOff(); nbRead(); miniY = {y: e.clientY, x0: e.clientX, on: false, v: 0, ly: e.clientY, lt: e.timeStamp, vx: 0, lx: e.clientX, w: $('#mini').offsetWidth}; });
+$('#mini').addEventListener('pointerdown', e => { if (!e.isPrimary){ miniY = null; return; } miniOff(); miniY = {y: e.clientY, x0: e.clientX, on: false, v: 0, ly: e.clientY, lt: e.timeStamp, vx: 0, lx: e.clientX, w: $('#mini').offsetWidth}; });
 $('#mini').addEventListener('pointermove', e => {
   const n = miniY; if (!n || !e.isPrimary || npOpen) return; const up = n.y - e.clientY, dx = e.clientX - n.x0, dt = e.timeStamp - n.lt;
   if (dt > 0){ n.v = n.v * .4 + (n.ly - e.clientY) / dt * .6; n.vx = n.vx * .4 + (e.clientX - n.lx) / dt * .6; n.ly = e.clientY; n.lx = e.clientX; n.lt = e.timeStamp; }
@@ -1485,7 +1483,7 @@ function trackMenu(k, el){
   s.style.top = Math.max(12, down ? a.bottom - 6 : Math.min(a.top + 6, end) - h) + 'px'; s.style.transformOrigin = down ? '88% 0' : '88% 100%'; row.classList.add('hot');
   s.onclick = e => { if (e.target.closest('[data-nx]')){ toggleEx(k); s.querySelector('.ps').innerHTML = exRow(k); return; }
     const x = e.target.closest('[data-s]'); if (!x) return; const m = x.dataset.s; closeSheet();
-    if (m === 'next' || m === 'end'){ if (!lastState?.item){ playList([t]); return; } cmd(m === 'next' ? 'addNext' : 'addEnd', JSON.stringify([it])); toast(m === 'next' ? '다음에 재생해요' : '큐 끝에 넣었어요'); }
+    if (m === 'next' || m === 'end'){ cmd(m === 'next' ? 'addNext' : 'addEnd', JSON.stringify([it])); toast(m === 'next' ? '다음에 재생해요' : '큐에 넣었어요'); }
     else if (m === 'cut'){ op({t: 'listCut', id: inList.id, k}); const y = scrollY; render(); scrollTo(0, y); toast(`「${inList.name}」에서 뺐어요`); }
     else trackDo(m, k, it); };
 }
@@ -1519,7 +1517,7 @@ function listSheet(id = here().id){
     if (x.dataset.s === 'name') return listRename(l);
     if (x.dataset.s === 'mv') return setMoving('page');
     const ts = l.items.map(k => tracks.get(k)).filter(Boolean); if (!ts.length) return;
-    if (!lastState?.item) playList(ts, 0, false); else { cmd('addEnd', JSON.stringify(ts.map(itemOf))); toast(`큐 끝에 ${ts.length}곡을 넣었어요`); } };
+    cmd('addEnd', JSON.stringify(ts.map(itemOf))); toast(`큐에 ${ts.length}곡을 넣었어요`); };
 }
 function listDelete(l){
   if (lib.ver < 7) return toast('PC 앱을 1.39.7로 업데이트하면 폰에서도 지울 수 있어요', 4000);
@@ -1534,15 +1532,15 @@ function listRename(l){
     if (b.dataset.n !== '1' || !name || name === l.name) return; op({t: 'listName', id: l.id, name}); render(); };
 }
 function queueHead(){ const h = $('#sheet .qh'); if (!h) return; const n = queueNow().items.length;
-  h.innerHTML = `<div><h3>지금 재생 큐 · ${n}곡</h3>${n > 1 && moving !== 'queue' ? '<span>꾹 눌러서 순서 바꾸기</span>' : ''}</div>${moving === 'queue' ? '<button class="lk" data-mvdone>완료</button>' : n > 1 ? '<button class="lk qx" data-qclear>비우기</button>' : ''}`; }
+  h.innerHTML = `<div><h3>큐 · ${n}곡</h3><span>${n > 1 ? '꾹 눌러서 순서 바꾸기' : '듣던 음악보다 먼저 재생돼요'}</span></div>${moving === 'queue' ? '<button class="lk" data-mvdone>완료</button>' : n ? '<button class="lk qx" data-qclear>비우기</button>' : ''}`; }
 function queueSheet(keep){
   const q = queueNow();
-  if (!q.items.length){ openSheet(`<h3>지금 재생 큐</h3><p class="txt">비어 있어요. 앨범이나 곡을 누르면 채워져요.</p>`); return; }
-  openSheet(`<div class="qh"></div><div class="q${moving === 'queue' ? ' mv' : ''}" data-dnd="queue">${q.items.map((it, n) => `<div class="tr${n === q.pos ? ' now' : ''}" data-jump="${n}" data-mv="${n}"><em>${n + 1}</em><p><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' - '))}</span></p>${n === q.pos ? '' : `<button class="x" data-rm="${n}" aria-label="빼기">${ic('x')}</button>`}${grip}</div>`).join('')}</div>`); queueHead();
+  if (!q.items.length){ openSheet(`<h3>큐</h3><p class="txt">비어 있어요. 곡이나 앨범에서 「다음에 재생」이나 「큐에 넣기」를 누르면 여기에 모이고, 듣던 음악보다 먼저 재생돼요.</p>`); return; }
+  openSheet(`<div class="qh"></div><div class="q${moving === 'queue' ? ' mv' : ''}" data-dnd="queue">${q.items.map((it, n) => `<div class="tr${n === q.pos ? ' now' : it.qp ? ' qd' : ''}" data-jump="${n}" data-mv="${n}"><em>${n + 1}</em><p><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' - '))}</span></p>${n === q.pos ? '' : `<button class="x" data-rm="${n}" aria-label="빼기">${ic('x')}</button>`}${grip}</div>`).join('')}</div>`); queueHead();
   $('#sheet').onclick = e => { if (longFired || e.target.closest('.grip')) return; if (e.target.closest('[data-mvdone]')) return setMoving(''); if (moving === 'queue') return;
     const qc = e.target.closest('[data-qclear]');   // asks by its own label, as on the PC
     if (qc){ if (!qc.classList.contains('sure')){ qc.classList.add('sure'); qc.textContent = '한 번 더 눌러 비우기'; setTimeout(() => { if (qc.isConnected){ qc.classList.remove('sure'); qc.textContent = '비우기'; } }, 3000); return; }
-      cmd('clear'); setTimeout(() => { if (!$('#sheet').hidden) queueSheet(0); toast('듣고 있는 곡만 두고 큐를 비웠어요', 2200); }, 150); return; }
+      cmd('clear'); setTimeout(() => { if (!$('#sheet').hidden) queueSheet(0); toast('큐를 비웠어요', 1800); }, 150); return; }
     const rm = e.target.closest('[data-rm]'); if (rm){ cmd('remove', rm.dataset.rm); const y = $('#sheet').scrollTop; setTimeout(() => queueSheet(y), 150); return; }
     const j = e.target.closest('[data-jump]'); if (j){ cmd('jump', j.dataset.jump); closeSheet(); } };
   if (keep != null){ $('#sheet').scrollTop = keep; return; }
@@ -1808,7 +1806,7 @@ const ACTS = {
   sortF: () => { if (lib) sortSheet(); },
   sortT: () => { const v = here(), a = v.v === 'folder' ? nodeAt(v.path)?.loose : albumsByKey.get(v.k); if (a) sortSheet(a); },
   shuffleAlbum: () => { const a = albumsByKey.get(here().k); if (a) playMixed(songsOf(a)); },
-  queueAlbum: () => { const a = albumsByKey.get(here().k); if (!a) return; if (!lastState?.item) return playList(songsOf(a), 0); cmd('addEnd', JSON.stringify(songsOf(a).map(itemOf))); toast(`큐 끝에 ${a.tracks.length}곡을 넣었어요`); },
+  queueAlbum: () => { const a = albumsByKey.get(here().k); if (!a) return; cmd('addEnd', JSON.stringify(songsOf(a).map(itemOf))); toast(`큐에 ${a.tracks.length}곡을 넣었어요`); },
   getAlbum: () => { const a = albumsByKey.get(here().k); if (a) download(a.tracks.map(t => t.k), a.t); },
   delAlbum: () => { const a = albumsByKey.get(here().k); if (a) removeLocal(a.tracks.map(t => t.k), a.t); },
   playList: () => { const l = lib.lists.find(x => x.id === here().id); if (l) playList(l.items.map(k => tracks.get(k)).filter(Boolean), 0, false); },
@@ -1822,7 +1820,7 @@ const ACTS = {
   toggle: () => { if (!lastState.playing && !local.has(nowKey())) okToStream([{k: nowKey()}]).then(ok => ok && cmd('toggle')); else cmd('toggle'); },
   prev: () => cmd('prev'), next: () => cmd('next'),
   shuffle: () => { const on = !lastState?.shuffle; cmd('shuffle', on ? '1' : '0'); toast(on ? '셔플 켬' : '셔플 끔', 1300); },
-  repeat: () => { const r = lastState?.repeat || 'all', n = {all: 'one', one: 'off', off: 'all'}[r]; cmd('repeat', n); toast({all: '큐 전체 반복', one: '한 곡 반복', off: '반복 안 함'}[n], 1300); },
+  repeat: () => { const r = lastState?.repeat || 'all', n = {all: 'one', one: 'off', off: 'all'}[r]; cmd('repeat', n); toast({all: '전체 반복', one: '한 곡 반복', off: '반복 안 함'}[n], 1300); },
   fontPick: () => fontSheet(),
   lyrSearch: () => lyrSearchSheet(),
   lyrMinus: () => nudgeLyr(-.5), lyrPlus: () => nudgeLyr(.5), lyrZero: () => nudgeLyr(null),

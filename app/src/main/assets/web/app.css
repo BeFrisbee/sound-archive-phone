@@ -538,3 +538,6 @@ html{overflow-anchor:none}
 
 .qh .qx{white-space:nowrap;color:var(--muted)}.qh .qx.sure{color:#F0A08C}.qh div span{display:block;margin-top:1px}
 :is(#sheet,.sheet-o) .qh{padding:6px 20px 9px}
+
+/* songs of the queue that were heard already */
+.q .tr.qd p,.q .tr.qd em{opacity:.45}
