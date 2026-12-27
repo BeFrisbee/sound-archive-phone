@@ -426,7 +426,7 @@ html{overflow-anchor:none}
 #dl:not([hidden])~#mvbar{bottom:calc(var(--sb) + var(--dock) + 70px)}
 #app.np-open #mvbar,#app.ly-open #mvbar{display:none}
 :is(#sheet,.sheet-o) .qh{position:sticky;top:-9px;z-index:6;display:flex;align-items:center;min-height:46px;padding:0 20px;background:var(--panel)}
-:is(#sheet,.sheet-o) .qh h3{margin:0;flex:1}.qh span{font-size:12.5px;color:var(--dim)}.qh .lk{height:46px;padding:0 14px;margin-right:-14px}
+:is(#sheet,.sheet-o) .qh div{flex:1}:is(#sheet,.sheet-o) .qh h3{margin:0}.qh span{font-size:12.5px;color:var(--dim)}.qh .lk{height:46px;padding:0 14px;margin-right:-14px}
 :is(#view,.ghost):has(.mv){padding-bottom:calc(var(--dock) + var(--sb) + 76px)}
 .tfp .it{height:64px!important}.tfp p{margin:0;flex:1;min-width:0}:is(#sheet,.sheet-o) .tfp small{display:block;margin:0;font-size:12px;font-weight:500;color:var(--dim)}.tfp b{display:block;line-height:30px;color:var(--ink)}
 /* moving the phone's own songs into the PC's folders */
@@ -535,3 +535,6 @@ html{overflow-anchor:none}
 .bgp i{display:block;aspect-ratio:9/14;border-radius:12px;padding:3px;margin-bottom:7px;box-shadow:inset 0 0 0 1px var(--line)}
 .bgp u{display:block;height:100%;border-radius:9px;background-color:#12151D!important}
 .bgp [aria-checked=true]{color:var(--ink);font-weight:600}.bgp [aria-checked=true] i{box-shadow:inset 0 0 0 2px var(--acc)}
+
+.qh .qx{white-space:nowrap;color:var(--muted)}.qh .qx.sure{color:#F0A08C}.qh div span{display:block;margin-top:1px}
+:is(#sheet,.sheet-o) .qh{padding:6px 20px 9px}

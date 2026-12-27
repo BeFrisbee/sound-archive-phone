@@ -1533,12 +1533,17 @@ function listRename(l){
   $('#sheet').onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; const name = $('#nl').value.trim(); closeSheet();
     if (b.dataset.n !== '1' || !name || name === l.name) return; op({t: 'listName', id: l.id, name}); render(); };
 }
-function queueHead(){ const h = $('#sheet .qh'); if (h) h.innerHTML = `<h3>지금 재생 큐 · ${queueNow().items.length}곡</h3>${moving === 'queue' ? '<button class="lk" data-mvdone>완료</button>' : queueNow().items.length > 1 ? '<span>꾹 눌러서 순서 바꾸기</span>' : ''}`; }
+function queueHead(){ const h = $('#sheet .qh'); if (!h) return; const n = queueNow().items.length;
+  h.innerHTML = `<div><h3>지금 재생 큐 · ${n}곡</h3>${n > 1 && moving !== 'queue' ? '<span>꾹 눌러서 순서 바꾸기</span>' : ''}</div>${moving === 'queue' ? '<button class="lk" data-mvdone>완료</button>' : n > 1 ? '<button class="lk qx" data-qclear>비우기</button>' : ''}`; }
 function queueSheet(keep){
   const q = queueNow();
   if (!q.items.length){ openSheet(`<h3>지금 재생 큐</h3><p class="txt">비어 있어요. 앨범이나 곡을 누르면 채워져요.</p>`); return; }
   openSheet(`<div class="qh"></div><div class="q${moving === 'queue' ? ' mv' : ''}" data-dnd="queue">${q.items.map((it, n) => `<div class="tr${n === q.pos ? ' now' : ''}" data-jump="${n}" data-mv="${n}"><em>${n + 1}</em><p><b class="one">${esc(it.t)}</b><span class="one">${esc([it.ar, it.al].filter(Boolean).join(' - '))}</span></p>${n === q.pos ? '' : `<button class="x" data-rm="${n}" aria-label="빼기">${ic('x')}</button>`}${grip}</div>`).join('')}</div>`); queueHead();
-  $('#sheet').onclick = e => { if (longFired || e.target.closest('.grip')) return; if (e.target.closest('[data-mvdone]')) return setMoving(''); if (moving === 'queue') return; const rm = e.target.closest('[data-rm]'); if (rm){ cmd('remove', rm.dataset.rm); const y = $('#sheet').scrollTop; setTimeout(() => queueSheet(y), 150); return; }
+  $('#sheet').onclick = e => { if (longFired || e.target.closest('.grip')) return; if (e.target.closest('[data-mvdone]')) return setMoving(''); if (moving === 'queue') return;
+    const qc = e.target.closest('[data-qclear]');   // asks by its own label, as on the PC
+    if (qc){ if (!qc.classList.contains('sure')){ qc.classList.add('sure'); qc.textContent = '한 번 더 눌러 비우기'; setTimeout(() => { if (qc.isConnected){ qc.classList.remove('sure'); qc.textContent = '비우기'; } }, 3000); return; }
+      cmd('clear'); setTimeout(() => { if (!$('#sheet').hidden) queueSheet(0); toast('듣고 있는 곡만 두고 큐를 비웠어요', 2200); }, 150); return; }
+    const rm = e.target.closest('[data-rm]'); if (rm){ cmd('remove', rm.dataset.rm); const y = $('#sheet').scrollTop; setTimeout(() => queueSheet(y), 150); return; }
     const j = e.target.closest('[data-jump]'); if (j){ cmd('jump', j.dataset.jump); closeSheet(); } };
   if (keep != null){ $('#sheet').scrollTop = keep; return; }
   requestAnimationFrame(() => { const now = $('#sheet .tr.now'); if (now) $('#sheet').scrollTop = now.offsetTop - 120; });

@@ -143,6 +143,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			case "addNext": add(arg, true); break;
 			case "addEnd": add(arg, false); break;
 			case "remove": try { remove(Integer.parseInt(arg)); } catch (Exception ignored) {} break;
+			case "clear": clearRest(); break;
 			case "move": try { String[] p = arg.split(","); move(Integer.parseInt(p[0]), Integer.parseInt(p[1])); } catch (Exception ignored) {} break;
 			case "close": stopAll(); break;
 			case "state": state(); break;
@@ -218,6 +219,14 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		int gone = order.remove(p); if (p < pos) pos--;
 		items.remove(gone);   // out of the list too, or shuffle would bring it back
 		for (int k = 0; k < order.size(); k++) if (order.get(k) > gone) order.set(k, order.get(k) - 1);
+		queueVer++; save(); state(); lookAhead();
+	}
+
+	/** Everything but the song that is on, which goes on playing. */
+	void clearRest() {
+		if (pos < 0 || pos >= order.size() || order.size() < 2) return;
+		JSONObject cur = items.optJSONObject(order.get(pos)); if (cur == null) return;
+		items = new JSONArray(); items.put(cur); order.clear(); order.add(0); pos = 0;
 		queueVer++; save(); state(); lookAhead();
 	}
 
