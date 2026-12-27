@@ -1540,8 +1540,8 @@ function queueSheet(keep){
   $('#sheet').onclick = e => { if (longFired || e.target.closest('.grip')) return; if (e.target.closest('[data-mvdone]')) return setMoving(''); if (moving === 'queue') return;
     const qc = e.target.closest('[data-qclear]');   // asks by its own label, as on the PC
     if (qc){ if (!qc.classList.contains('sure')){ qc.classList.add('sure'); qc.textContent = '한 번 더 눌러 비우기'; setTimeout(() => { if (qc.isConnected){ qc.classList.remove('sure'); qc.textContent = '비우기'; } }, 3000); return; }
-      cmd('clear'); setTimeout(() => { if (!$('#sheet').hidden) queueSheet(0); toast('큐를 비웠어요', 1800); }, 150); return; }
-    const rm = e.target.closest('[data-rm]'); if (rm){ cmd('remove', rm.dataset.rm); const y = $('#sheet').scrollTop; setTimeout(() => queueSheet(y), 150); return; }
+      cmd('clear'); toast('큐를 비웠어요', 1800); return; }
+    const rm = e.target.closest('[data-rm]'); if (rm){ cmd('remove', rm.dataset.rm); return; }   // the list is drawn anew when the player says it has changed
     const j = e.target.closest('[data-jump]'); if (j){ cmd('jump', j.dataset.jump); closeSheet(); } };
   if (keep != null){ $('#sheet').scrollTop = keep; return; }
   requestAnimationFrame(() => { const now = $('#sheet .tr.now'); if (now) $('#sheet').scrollTop = now.offsetTop - 120; });
