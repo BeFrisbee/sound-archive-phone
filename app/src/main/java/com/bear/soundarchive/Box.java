@@ -8,7 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** 서랍: the PC's folder Music\\_서랍, kept apart from the library. What is fetched from it lives in the app's own storage, where no other app looks. */
+/** 서랍: folders of the PC (Music\\_서랍 and those added there), kept apart from the library. What is fetched from them lives in the app's own storage,
+ *  where no other app looks. Folders of the phone can be added too: they show under "폰:name" (a PC file can never have a colon in its name) and are only read. */
 final class Box {
 	static final String NAME = "_서랍", PRE = NAME + "/";
 	static volatile File home;   // set when the app starts (Main)
@@ -17,9 +18,73 @@ final class Box {
 	/** Never outside its folder, whatever the name says. */
 	static File file(String key) {
 		String r = key.substring(PRE.length()); for (String p : r.split("/")) if (p.equals("..")) return new File(home, "-");
+		if (r.startsWith(MINE)) { int i = r.indexOf('/'); File d = i < 0 ? null : dir(r.substring(MINE.length(), i)); return d == null ? new File(home, "-") : new File(d, r.substring(i + 1)); }
 		return new File(home, r);
 	}
-	static JSONArray local() { JSONArray out = new JSONArray(); walk(home, "", out, 0); return out; }
+	/* the phone's own folders: [name, path from the shared storage] */
+	static final String MINE = "폰:";
+	static volatile List<String[]> dirs = new ArrayList<>();
+	static File store() { return android.os.Environment.getExternalStorageDirectory(); }
+	static void load(Context c) {
+		List<String[]> l = new ArrayList<>();
+		try { JSONArray a = new JSONArray(App.prefs(c).getString("boxdirs", "[]")); for (int k = 0; k < a.length(); k++) l.add(new String[]{a.getJSONArray(k).getString(0), a.getJSONArray(k).getString(1)}); } catch (Exception ignored) {}
+		dirs = l;
+	}
+	private static void keep(Context c, List<String[]> l) { JSONArray a = new JSONArray(); for (String[] d : l) a.put(new JSONArray().put(d[0]).put(d[1])); App.prefs(c).edit().putString("boxdirs", a.toString()).commit(); dirs = l; }
+	private static boolean in(String p, String dir) { return (p + "/").toLowerCase(Locale.ROOT).startsWith((dir + "/").toLowerCase(Locale.ROOT)); }
+	static String add(Context c, String p) throws Exception {
+		if (!new File(store(), p).isDirectory()) throw new Exception("폴더를 찾지 못했어요");
+		Folders.usable(store(), p); if (in(Music.place, p)) throw new Exception("앱이 쓰는 음악 폴더 전체는 추가할 수 없어요. 그 안의 폴더를 골라 주세요");
+		for (String[] d : dirs) if (in(p, d[1]) || in(d[1], p)) throw new Exception("이미 추가한 「" + d[0] + "」 폴더와 겹쳐요");
+		String b = p.substring(p.lastIndexOf('/') + 1), n = b; for (int k = 2; dir(n) != null; k++) n = b + " (" + k + ")";
+		List<String[]> l = new ArrayList<>(dirs); l.add(new String[]{n, p}); keep(c, l); return n;
+	}
+	static void drop(Context c, String n) { List<String[]> l = new ArrayList<>(); for (String[] d : dirs) if (!d[0].equals(n)) l.add(d); keep(c, l); }
+	private static File dir(String n) { for (String[] d : dirs) if (d[0].equals(n)) return new File(store(), d[1]); return null; }
+	static boolean added(File f) { for (String[] d : dirs) if (new File(store(), d[1]).equals(f)) return true; return false; }
+
+	static JSONArray local(Context c) {
+		JSONArray out = new JSONArray(); walk(home, "", out, 0); List<Object[]> todo = new ArrayList<>(); JSONObject t = tags(c);
+		for (String[] d : dirs) mine(new File(store(), d[1]), MINE + d[0], out, t, todo, 0);
+		if (!todo.isEmpty()) read(c, todo); return out;
+	}
+	static final java.util.regex.Pattern A = java.util.regex.Pattern.compile("(?i).+\\.(flac|mp3|m4a|aac|wav|ogg|opus|alac|aiff?|wma)$"), IV = java.util.regex.Pattern.compile("(?i).+\\.(jpe?g|jfif|png|webp|gif|bmp|avif|mp4|m4v|webm|mkv|mov|avi|wmv|ts|flv)$");
+	private static void mine(File dir, String rel, JSONArray out, JSONObject tags, List<Object[]> todo, int depth) {
+		File[] l = dir.listFiles(); if (l == null || depth > 16) return;
+		for (File f : l) {
+			String n = f.getName(), r = rel + "/" + n; if (n.startsWith(".")) continue; boolean a = A.matcher(n).matches();
+			if (!a && !IV.matcher(n).matches()) { if (f.isDirectory()) mine(f, r, out, tags, todo, depth + 1); continue; }
+			if (f.isDirectory()) { mine(f, r, out, tags, todo, depth + 1); continue; }
+			try {
+				long s = f.length(), m = f.lastModified(); JSONObject o = new JSONObject().put("p", r).put("s", s).put("m", m).put("own", 1);
+				if (a) { JSONObject x; synchronized (LOCK) { x = tags.optJSONObject(f.getPath()); } if (x != null && x.optLong("s") == s && x.optLong("m") == m) o.put("d", x.optInt("d")).put("t", x.optString("t")).put("ar", x.optString("ar")).put("n", x.optInt("n")).put("c", x.optInt("c")); else todo.add(new Object[]{f, s, m}); }
+				out.put(o);
+			} catch (Exception ignored) {}
+		}
+	}
+	/* lengths, titles and track numbers of those songs, read once in the background */
+	private static final Object LOCK = new Object(); private static JSONObject known; private static boolean reading;
+	private static File tagFile(Context c) { return new File(c.getFilesDir(), "box-tags.json"); }
+	private static JSONObject tags(Context c) { synchronized (LOCK) { if (known == null) try { known = new JSONObject(new String(App.readFile(tagFile(c)), "UTF-8")); } catch (Exception e) { known = new JSONObject(); } return known; } }
+	private static int num(String s) { try { return Integer.parseInt(s.split("/")[0].trim()); } catch (Exception e) { return 0; } }
+	private static void read(Context c, List<Object[]> todo) {
+		synchronized (LOCK) { if (reading) return; reading = true; }
+		Thread th = new Thread(() -> {
+			try {
+				int n = 0;
+				for (Object[] w : todo) {
+					File f = (File) w[0]; JSONObject x = new JSONObject().put("s", w[1]).put("m", w[2]); android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+					try {
+						r.setDataSource(f.getPath()); String t = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE), a = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST);
+						x.put("d", num(r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)) / 1000).put("t", t == null ? "" : t).put("ar", a == null ? "" : a)
+							.put("n", num(r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER))).put("c", num(r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)));
+					} catch (Exception ignored) {} finally { try { r.release(); } catch (Exception ignored) {} }
+					byte[] save = null; synchronized (LOCK) { known.put(f.getPath(), x); if (++n % 100 == 0 || n == todo.size()) save = known.toString().getBytes("UTF-8"); }
+					if (save != null) App.writeFile(tagFile(c), save);
+				}
+			} catch (Exception ignored) {} finally { synchronized (LOCK) { reading = false; } }
+		}, "box-tags"); th.setPriority(Thread.MIN_PRIORITY); th.start();
+	}
 	private static void walk(File dir, String rel, JSONArray out, int depth) {
 		File[] l = dir == null ? null : dir.listFiles(); if (l == null || depth > 16) return;
 		for (File f : l) {
@@ -32,6 +97,7 @@ final class Box {
 	static int delete(JSONArray rels) throws Exception {
 		int n = 0;
 		for (int k = 0; k < rels.length(); k++) {
+			if (rels.getString(k).startsWith(MINE)) continue;   // the user's own files are never deleted
 			File f = file(PRE + rels.getString(k)); if (f.isFile() && f.delete()) n++;
 			for (File d = f.getParentFile(); d != null && !d.equals(home) && d.getPath().startsWith(home.getPath()); d = d.getParentFile()) { String[] l = d.list(); if (l == null || l.length > 0 || !d.delete()) break; }
 		}

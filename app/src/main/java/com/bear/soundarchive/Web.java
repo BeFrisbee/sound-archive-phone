@@ -360,7 +360,10 @@ final class Web extends WebViewClient {
 				List<String> l = new ArrayList<>(); for (int k = 0; k < a.length(); k++) l.add(new File(t.store, a.getJSONObject(k).getString("f")).getPath());
 				TidyScan.tell(act, l); return String.valueOf(n);
 			}
-			case "boxLocal": return Box.local().toString();
+			case "boxLocal": return Box.local(act).toString();
+			case "boxDirs": { JSONArray a = new JSONArray(); for (String[] d : Box.dirs) a.put(new JSONObject().put("n", d[0]).put("p", d[1])); return a.toString(); }
+			case "boxAdd": needFiles(); return JSONObject.quote(Box.add(act, arg));
+			case "boxDrop": Box.drop(act, arg); return "true";
 			case "boxDelete": return String.valueOf(Box.delete(new JSONArray(arg)));
 			case "boxGet": { JSONObject a = new JSONObject(arg); return get(Box.need(a.getJSONArray("files")), ""); }
 			case "boxVideo": { JSONObject a = new JSONObject(arg); act.runOnUiThread(() -> act.startActivity(new Intent(act, VideoActivity.class).putExtra("p", a.optString("p")))); return "true"; }

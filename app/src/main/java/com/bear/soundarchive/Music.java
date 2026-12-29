@@ -148,7 +148,7 @@ final class Music {
 		File[] list = dir.listFiles(); if (list == null || depth > 12) return;
 		for (File f : list) {
 			String r = rel.isEmpty() ? f.getName() : rel + "/" + f.getName();
-			if (f.isDirectory()) { if (!f.getName().startsWith(".")) walk(f, r, c, nameFolder, out, depth + 1); continue; }
+			if (f.isDirectory()) { if (!f.getName().startsWith(".") && !Box.added(f)) walk(f, r, c, nameFolder, out, depth + 1); continue; }
 			if (!AUDIO.matcher(f.getName()).matches()) continue;
 			String low = r.toLowerCase(Locale.ROOT);
 			if (c.wanted.contains(low)) continue;
