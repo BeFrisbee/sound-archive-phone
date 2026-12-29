@@ -226,7 +226,8 @@ final class Web extends WebViewClient {
 						.put("notif", Build.VERSION.SDK_INT < 33 || act.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 						.put("metered", App.metered(act)).put("wifiOnly", p.getBoolean("wifiOnly", true)).put("warnData", p.getBoolean("warnData", true))
 						.put("autoSync", p.getBoolean("autoSync", false)).put("lastSync", p.getLong("lastSync", 0)).put("lastSyncText", p.getString("lastSyncText", ""))
-						.put("ahead", p.getBoolean("ahead", true)).put("gapless", p.getBoolean("gapless", true)).put("soft", p.getBoolean("soft", true)).put("xfade", p.getInt("xfade", 0)).put("xfadeAlbum", p.getBoolean("xfadeAlbum", false))
+						.put("ahead", p.getBoolean("ahead", true)).put("gapless", p.getBoolean("gapless", true)).put("soft", p.getBoolean("soft", true)).put("xfade", p.getInt("xfade", 0)).put("xfadeAlbum", p.getBoolean("xfadeAlbum", false)).put("stop", p.getBoolean("stop", false))
+						.put("boxJoin", p.getString("boxJoin", "plain")).put("boxXfade", p.getInt("boxXfade", 5)).put("boxStop", p.getBoolean("boxStop", false)).put("boxKeep", p.getBoolean("boxKeep", true))
 						.put("hitches", Hitch.count(act)).put("syncWaiting", p.getBoolean("syncWaiting", false)).put("pending", Ops.pending(act).length())
 						.put("root", Music.place).put("insetTop", act.insetTop).put("insetBottom", act.insetBottom);
 			} catch (Exception ignored) {}
@@ -235,7 +236,12 @@ final class Web extends WebViewClient {
 		@JavascriptInterface public void setFlag(String k, boolean on) {
 			App.prefs(act).edit().putBoolean(k, on).apply();
 			if ("autoSync".equals(k)) AutoSync.schedule(act, on);
-			if (Player.self != null && (k.equals("ahead") || k.equals("gapless") || k.equals("xfadeAlbum"))) Player.send(act, "options", null);
+			if (Player.self != null && (k.equals("ahead") || k.equals("gapless") || k.equals("xfadeAlbum") || k.equals("stop") || k.equals("boxStop") || k.equals("boxKeep"))) Player.send(act, "options", null);
+		}
+		/** How songs join in the hidden folders: plain | gap | fade, and for how many seconds. */
+		@JavascriptInterface public void setBoxJoin(String how, int seconds) {
+			App.prefs(act).edit().putString("boxJoin", how).putInt("boxXfade", Math.max(1, Math.min(12, seconds))).apply();
+			if (Player.self != null) Player.send(act, "options", null);
 		}
 		@JavascriptInterface public void setXfade(int seconds) {
 			App.prefs(act).edit().putInt("xfade", Math.max(0, Math.min(12, seconds))).apply();

@@ -6,6 +6,7 @@ const SA = window.SA;
 
 /* ---------- icons ---------- */
 const P = {
+  homeK: '<path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><circle cx="12" cy="12.4" r="1.7"/><path d="M12 14.1v2.9"/>',
   home: '<path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/>',
   film: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9 5 3-5 3z"/>',
   folder: '<path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4.5l2 2H19a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>',
@@ -357,7 +358,7 @@ $('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-ta
 const TAB_IC = {home: ['home', '홈'], lib: ['grid', '보관함'], find: ['search', '검색'], lists: ['list', '재생목록'], set: ['gear', '설정']};
 document.querySelectorAll('#tabs [data-tab]').forEach(b => { const [i, l] = TAB_IC[b.dataset.tab]; b.innerHTML = ic(i) + `<span>${l}</span>`; });
 $('#tabs').insertAdjacentHTML('afterbegin', '<i id="pill"><u></u></i>');
-function paintTabs(){ bxWatch(); $('#pill').style.transform = `translate3d(${Object.keys(TAB_IC).indexOf(tab) * 100}%,0,0)`; document.querySelectorAll('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab && !npOpen)); }
+function paintTabs(){ bxWatch(); { const b = $('#tabs [data-tab=home]'), i = bxReady && bxIn() ? 'homeK' : 'home'; if ((b.dataset.i || 'home') !== i){ b.dataset.i = i; b.querySelector('svg').outerHTML = ic(i); b.querySelector('svg').animate([{transform: 'scale(.7)', opacity: .3}, {transform: 'none', opacity: 1}], {duration: 220, easing: 'cubic-bezier(.2,.9,.3,1)'}); } } $('#pill').style.transform = `translate3d(${Object.keys(TAB_IC).indexOf(tab) * 100}%,0,0)`; document.querySelectorAll('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab && !npOpen)); }
 
 // putting rows in order: a long press brings out the handles, and only a handle moves a row
 let moving = '', mvKey = '';   // '' | 'page' | 'queue'
@@ -981,12 +982,24 @@ VIEWS.phone = () => {
 /* ---------- settings ---------- */
 let setForm = false, setMsg = '', upd = null, updBusy = '';
 const tgRow = (k, t, sub, on, off) => `<button class="r" data-flag="${k}"${off ? ' disabled' : ''}><p><b>${t}</b><span>${sub}</span></p><span class="tg${on ? ' on' : ''}"></span></button>`;
+// a few choices side by side
+const segRow = (k, t, l, now) => `<div class="r sgr"><b>${t}</b><div class="sg" role="group" aria-label="${t}">${l.map(([v, x]) => `<button data-seg="${k}" data-val="${v}" class="${String(v) === String(now) ? 'on' : ''}" aria-pressed="${String(v) === String(now)}">${x}</button>`).join('')}</div></div>`;
+const JOINS = [['plain', '그대로'], ['gap', '갭리스'], ['fade', '크로스페이드']], ENDS = [['0', '다음 곡'], ['1', '멈추기']], joinOf = I => I.xfade ? 'fade' : I.gapless ? 'gap' : 'plain';
+const xfRow = (id, n) => `<div class="r xf"><p><b>겹치는 시간</b><em>${n}초</em><input type="range" id="${id}" min="1" max="12" step="1" value="${n}" style="--v:${(n - 1) / 11 * 100}%" aria-label="겹치는 시간"></p></div>`;
+function segPick(k, v){
+  const I = info();
+  if (k === 'join'){ if (v === 'fade') SA?.setXfade(pref('xfLast', 5)); else if (I.xfade){ setPref('xfLast', I.xfade); SA?.setXfade(0); } SA?.setFlag('gapless', v !== 'plain'); }
+  else if (k === 'stop' || k === 'boxStop') SA?.setFlag(k, v === '1');
+  else if (k === 'boxJoin') SA?.setBoxJoin(v, I.boxXfade || 5);
+  else if (k === 'boxSkip'){ setPref(k, +v); $('#bxb').dataset.k = ''; bxBar(); }
+  infoNow = null; const y = scrollY; render(); scrollTo(0, y);
+}
 const xfText = n => n ? n + '초' : '끔';
-document.addEventListener('input', e => { if (e.target.id !== 'xf') return; const n = +e.target.value; e.target.style.setProperty('--v', n / 12 * 100 + '%'); $('#xf-v').textContent = xfText(n); });
-document.addEventListener('change', e => { if (e.target.id !== 'xf') return; const n = +e.target.value; SA?.setXfade(n); const b = $('[data-flag="xfadeAlbum"]'); if (b) b.disabled = !n; });
+document.addEventListener('input', e => { if (!/^b?xf$/.test(e.target.id)) return; const n = +e.target.value; e.target.style.setProperty('--v', (n - 1) / 11 * 100 + '%'); e.target.parentElement.querySelector('em').textContent = n + '초'; });
+document.addEventListener('change', e => { if (!/^b?xf$/.test(e.target.id)) return; const n = +e.target.value; e.target.id === 'xf' ? SA?.setXfade(n) : SA?.setBoxJoin('fade', n); infoNow = null; });
 const SETP = [
   [['pc', 'PC 연결', 'sPc', I => I.configured ? `${I.pc || 'PC'} · ${libFrom === 'pc' ? '연결됨' : libFrom ? '연결 안 됨' : '연결하는 중'}` : '아직 연결하지 않았어요']],
-  [['play', '재생', 'sPlay', I => `갭리스 ${I.gapless ? '켬' : '끔'} · 크로스페이드 ${xfText(I.xfade)}`], ['data', '데이터와 받기', 'sData', I => I.wifiOnly ? '와이파이에서만 받기' : '모바일 데이터로도 받기'], ['phone', '폰의 음악', 'sPhone', () => `${local.size}곡 · ${rootOf()} 폴더`]],
+  [['play', '재생', 'sPlay', I => I.xfade ? `크로스페이드 ${xfText(I.xfade)}` : I.gapless ? '갭리스' : '곡 사이 그대로'], ['data', '데이터와 받기', 'sData', I => I.wifiOnly ? '와이파이에서만 받기' : '모바일 데이터로도 받기'], ['phone', '폰의 음악', 'sPhone', () => `${local.size}곡 · ${rootOf()} 폴더`]],
   [['pa', 'Poweramp 동기화', 'sSync', I => !I.pa ? '폰에 Poweramp가 없어요' : syncBusy ? '동기화하는 중…' : I.lastSync ? whenText(I.lastSync) + '에 마쳤어요' : '아직 한 적이 없어요']],
   [['look', '화면', 'sLook', () => `배경과 글꼴 · ${FONTS.find(f => f[0] === fontNow())[1]}`], ['app', '앱 정보', 'sApp', I => upd ? `새 버전 ${upd.number}이 있어요` : `버전 ${I.version}`]],
 ];
@@ -1012,9 +1025,8 @@ VIEWS.set = () => {
 const SETV = {
   pc: I => (setForm || !I.configured ? pcForm(I) : `<div class="card"><div class="r"><span class="dot ${libFrom === 'pc' ? 'ok' : 'bad'}"></span><p><b>${esc(I.pc || 'PC')}</b><span>${esc(I.host)}${libFrom === 'pc' ? ' · 연결됨' : ' · 연결 안 됨'}${I.pending ? ` · 보낼 변경 ${I.pending}개` : ''}</span></p><button class="lk" data-act="editPc">바꾸기</button></div></div>`)
     + `<div class="h">보관함</div><div class="card">${goRow('reload', '보관함 새로 받기', lib ? `앨범 ${lib.albums.length}장 · ${tracks.size}곡` : '아직 없음')}</div>`,
-  play: I => `<div class="h">곡이 넘어갈 때</div><div class="card">${tgRow('ahead', '다음 곡 미리 받기', '신호가 약해도 이어서 들어요. 와이파이에서는 두 곡, 데이터로는 한 곡을 받아요', I.ahead)}${tgRow('gapless', '갭리스 재생', '다음 곡이 틈 없이 이어져요', I.gapless)}</div>
-    <div class="h">재생과 정지</div><div class="card">${tgRow('soft', '부드럽게 켜고 끄기', '재생하거나 멈출 때, 직접 곡을 넘길 때 소리가 서서히 바뀌어요', I.soft !== false)}</div>
-    <div class="h">크로스페이드</div><div class="card"><div class="r xf"><p><b>겹치는 시간</b><em id="xf-v">${xfText(I.xfade)}</em><input type="range" id="xf" min="0" max="12" step="1" value="${I.xfade || 0}" style="--v:${(I.xfade || 0) / 12 * 100}%" aria-label="크로스페이드"></p></div>${tgRow('xfadeAlbum', '같은 앨범 안에서도', '끄면 이어지는 곡끼리는 겹치지 않아요', I.xfadeAlbum, !I.xfade)}</div>`,
+  play: I => `<div class="card">${segRow('join', '곡이 넘어갈 때', JOINS, joinOf(I))}${I.xfade ? xfRow('xf', I.xfade) + tgRow('xfadeAlbum', '같은 앨범 안에서도 겹치기', '끄면 한 앨범의 이어지는 곡은 겹치지 않고 바로 이어져요', I.xfadeAlbum) : ''}${segRow('stop', '곡이 끝나면', ENDS, I.stop ? 1 : 0)}</div>
+    <div class="card gp">${tgRow('ahead', '다음 곡 미리 받기', '신호가 약해도 이어서 들어요. 와이파이에서는 두 곡, 데이터로는 한 곡을 받아요', I.ahead)}${tgRow('soft', '부드럽게 켜고 끄기', '재생하거나 멈출 때, 직접 곡을 넘길 때 소리가 서서히 바뀌어요', I.soft !== false)}</div>`,
   data: I => `<div class="card">${tgRow('warnData', '데이터로 들을 때 먼저 묻기', 'FLAC은 한 곡에 30~40MB예요', I.warnData)}${tgRow('wifiOnly', '와이파이에서만 받기', '폰에 곡을 받을 때 적용돼요', I.wifiOnly)}</div>`,
   phone: () => `<div class="card">${goRow('phoneView', '폰에 받은 음악', '', `<em class="v">${local.size}곡</em>`)}${goRow('rootView', '음악 폴더', esc(rootOf()))}${goRow('tidyView', '폰 음악 정리', '원래 폰에 있던 곡을 PC와 같은 폴더로 옮겨요')}</div>`,
   pa: I => syncAlert(I) + (!I.pa ? `<div class="card"><div class="r"><p><b>Poweramp가 없어요</b><span>Poweramp를 설치하면 별점, 들은 횟수, 재생목록을 맞춰요</span></p></div></div>`
@@ -2154,6 +2166,7 @@ document.addEventListener('click', e => {
   const act = t.closest('[data-act]'); if (act){ const a = act.dataset.act; if (a.startsWith('tab:')) return goTab(a.slice(4)); ACTS[a]?.(); return; }
   const pk = t.closest('[data-pick]'); if (pk){ const [k, side] = pk.dataset.pick.split('|'); syncPick[k] = side; conflictSheet(); return; }
   const sp = t.closest('[data-setp]'); if (sp) return go({v: 'setp', p: sp.dataset.setp});
+  const sg = t.closest('[data-seg]'); if (sg) return segPick(sg.dataset.seg, sg.dataset.val);
   const fl = t.closest('[data-flag]'); if (fl){ const I = info(), k = fl.dataset.flag; SA?.setFlag(k, !I[k]); infoNow = null; render(); return; }
   const md = t.closest('[data-mode]'); if (md){ setPref('libMode', md.dataset.mode); here().mode = md.dataset.mode; if (scrollY > 150) render(); else renderTop(); return; }
   const pr = t.closest('[data-per]'); if (pr) return pickPer(pr.dataset.per);
@@ -2351,21 +2364,21 @@ window.SA_resume = async () => {
 /* ---------- 서랍: the PC's folder Music\_서랍 and the folders added there or on the phone ("폰:name"), shown like a file explorer. Pressing 홈 five times quickly opens it ----------
    Its songs play in place of everything else (Player.java): nothing is counted or kept, and leaving it stops them. */
 const BXP = '_서랍/', BXS = [['f', '파일 이름'], ['n', '트랙 번호'], ['t', '제목'], ['ar', '아티스트'], ['d', '길이'], ['m', '바뀐 날짜'], ['s', '크기']];
-const bx = {d: null, from: '', why: '', here: new Map(), s: null, at: 0, rep: pref('boxRep', 'off'), drag: null, busy: false, own: [], mine: []};
+const bx = {d: null, from: '', why: '', here: new Map(), s: null, at: 0, name: '비밀', rep: pref('boxRep', 'off'), drag: null, busy: false, own: [], mine: []};
 var bxw = null, bxReady; let bxN = 0, bxNt = 0, bxEnd = 0;
-function bxKnock(t){ const now = performance.now(); bxN = t === 'home' && now - bxNt < 550 ? bxN + 1 : 1; bxNt = now; if (t !== 'home') bxN = 0; if (bxN < 5 || bxIn()) return false; bxN = 0; fxEnd(); bx.d = null; go({v: 'box', path: ''}); bxLoad(); return true; }
-const bxDir = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', bxName = p => p.slice(p.lastIndexOf('/') + 1).replace(/^폰:/, ''), bxOwn = p => p.startsWith('폰:'), bxIn = () => here().v === 'box' || here().v === 'dirs' && here().m === 'box', bxMB = b => b >= 1e9 ? (b / 1e9).toFixed(1) + 'GB' : Math.max(1, Math.round(b / 1e6)) + 'MB';
+function bxKnock(t){ const now = performance.now(); bxN = t === 'home' && now - bxNt < 550 ? bxN + 1 : 1; bxNt = now; if (t !== 'home') bxN = 0; if (bxN < 5 || bxIn()) return false; bxN = 0; fxEnd(); bx.d = null; const p = pref('boxLast', false) && pref('boxLastP', ''); if (p) stacks.home.push({v: 'box', path: ''}); go({v: 'box', path: p || '', last: !!p}); bxLoad(); return true; }
+const bxDir = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', bxName = p => p.slice(p.lastIndexOf('/') + 1).replace(/^폰:/, ''), bxOwn = p => p.startsWith('폰:'), bxIn = () => ['box', 'boxset'].includes(here().v) || here().v === 'dirs' && here().m === 'box', bxMB = b => b >= 1e9 ? (b / 1e9).toFixed(1) + 'GB' : Math.max(1, Math.round(b / 1e6)) + 'MB';
 const bxHas = f => bx.here.has(f.p) && (!f.s || bx.here.get(f.p) === f.s), bxKind = p => /\.(flac|mp3|m4a|aac|wav|ogg|opus|alac|aiff?|wma)$/i.test(p) ? 'a' : /\.(jpe?g|jfif|png|webp|gif|bmp|avif)$/i.test(p) ? 'i' : 'v';
 let bxLT = 0;
 async function bxLoad(){
   if (bx.busy) return; bx.busy = true;
-  const draw = () => { if (here().v !== 'box') return; const y = scrollY; render(); scrollTo(0, y); };
+  const draw = () => { if (!['box', 'boxset'].includes(here().v)) return; const y = scrollY; render(); scrollTo(0, y); };
   let left = false; try{ const l = await run('boxLocal'); bx.here = new Map(l.map(f => [f.p, f.s])); bx.own = l.filter(f => f.own).map(f => ({...f, k: bxKind(f.p)})); bx.mine = await run('boxDirs'); left = bx.own.some(f => f.k === 'a' && f.d == null); }catch{}
   if (!bx.d) try{ const k = await fetch('/boxkept'); if (k.ok){ bx.d = await k.json(); bx.from = ''; bxExtra(); draw(); } }catch{}
   try{ const r = await fetch('/pc/box'), j = await r.json(); if (!r.ok) throw new Error(/없는 주소/.test(j.error) ? 'PC 앱을 새 버전으로 업데이트해 주세요' : j.error); bx.d = j; bx.from = r.headers.get('X-From') || 'pc'; bx.why = ''; left ||= j.left && bx.from === 'pc'; }
-  catch(e){ bx.from = 'cache'; bx.why = e.message; if (!bx.d) bx.d = {name: '서랍', dirs: [], files: []}; }
+  catch(e){ bx.from = 'cache'; bx.why = e.message; if (!bx.d) bx.d = {dirs: [], files: []}; }
   clearTimeout(bxLT); if (left) bxLT = setTimeout(() => { if (here().v === 'box') bxLoad(); }, 4000);   // lengths and titles are still being read
-  bxExtra();
+  bxExtra(); { const v = here(); if (v.last && v.v === 'box' && !bx.d.dirs.includes(v.path)) stacks[tab].pop(); }   // the folder of the last time is gone
   bx.busy = false; await fxIdle(); draw();
 }
 // what is on the phone but no longer on the PC still shows
@@ -2379,40 +2392,48 @@ function bxAt(path){ const all = bxAll(), s = bxSort(all.filter(f => bxDir(f.p) 
 const bxPic = f => `<img src="/boximg?s=1&p=${encodeURIComponent(f.p)}&m=${f.m}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`;
 const bxOut = f => bx.from === 'cache' && !bxHas(f) ? ' away' : '', bxBtn = f => bxOwn(f.p) ? '' : `<button class="mo" data-bget="${esc(f.p)}" aria-label="${bxHas(f) ? '폰에 있음, 눌러서 지우기' : '폰에 받기'}">${bxHas(f) ? have : ic('save')}</button>`;
 VIEWS.box = v => {
-  const top = bx.d?.name || '서랍', path = v.path || '', d = bx.d; let h = path ? backLink(bxDir(path) ? bxName(bxDir(path)) : top) : '';
+  const top = bx.name, path = v.path || '', d = bx.d, titled = pref('boxTitle', false); if (pref('boxLastP', '') !== path) setPref('boxLastP', path); let h = path ? backLink(bxDir(path) ? bxName(bxDir(path)) : top) : '';
   if (!d) return headBig(top) + '<div class="spin"></div>';
   const x = v.shown = bxAt(path), all = bxUnder(path);
-  h += headBig(path ? bxName(path) : top, `<button class="ico" data-bact="sort" aria-label="정렬">${ic('sortD')}</button>${path && !bxOwn(path) && d.files.some(f => f.p.startsWith(path + '/')) ? `<button class="ico" data-bact="get" aria-label="이 폴더를 폰에 받기">${all.length && bx.d.files.filter(f => f.p.startsWith(path + '/')).every(bxHas) ? have : ic('save')}</button>` : ''}`);
+  h += headBig(path ? bxName(path) : top, `<button class="ico" data-bact="sort" aria-label="정렬">${ic('sortD')}</button>${path ? '' : `<button class="ico" data-bact="set" aria-label="비밀 설정">${ic('gear')}</button>`}${path && !bxOwn(path) && d.files.some(f => f.p.startsWith(path + '/')) ? `<button class="ico" data-bact="get" aria-label="이 폴더를 폰에 받기">${all.length && bx.d.files.filter(f => f.p.startsWith(path + '/')).every(bxHas) ? have : ic('save')}</button>` : ''}`);
   h += `<div class="tabs"><button data-bhere="0" class="${bxOnly() ? '' : 'on'}">폴더</button><button data-bhere="1" class="${bxOnly() ? 'on' : ''}">폰에 있는 폴더</button></div>`;
   if (bx.from === 'cache' && !bxOnly()) h += `<p class="offline">${ic('off')}${esc(bx.why && /업데이트/.test(bx.why) ? bx.why : 'PC에 연결되지 않았어요. 폰에 받은 것만 열 수 있어요.')}</p>`;
   const cover = p => { const f = d.files.find(f => f.k === 'i' && bxDir(f.p) === p && /^(cover|folder|front|jacket)\./i.test(bxName(f.p))); return f ? bxPic(f) : ''; };
-  const mine = bx.mine.find(m => '폰:' + m.n === path), gone = p => d.added?.some(m => m.n === p && !m.ok), dirRow = p => { const c = cover(p); return `<button class="bxf" data-bdir="${esc(p)}"><i class="${c ? 'pic' : ''}">${ic('folder')}${c}</i><p><b class="one">${esc(bxName(p))}</b><span class="one">${gone(p) ? 'PC에서 폴더를 찾지 못했어요' : bxSum(bxUnder(p))}</span></p>${ic('right')}</button>`; };
+  const gone = p => d.added?.some(m => m.n === p && !m.ok), dirRow = p => { const c = cover(p); return `<button class="bxf" data-bdir="${esc(p)}"><i class="${c ? 'pic' : ''}">${ic('folder')}${c}</i><p><b class="one">${esc(bxName(p))}</b><span class="one">${gone(p) ? 'PC에서 폴더를 찾지 못했어요' : bxSum(bxUnder(p))}</span></p>${ic('right')}</button>`; };
   const far = path ? x.dirs : x.dirs.filter(p => !bxOwn(p)), near = path ? [] : x.dirs.filter(bxOwn); h += far.map(dirRow).join('');
   const sec = (t, l, body) => l.length ? `<div class="sec"><b>${t}</b><small>${l.length}개</small></div>${body}` : '', now = bx.s?.item?.k;
-  h += sec('음악', x.a, x.a.map(f => { const nm = bxName(f.p).replace(/\.[^.]+$/, ''); return `<div class="bxf${now === BXP + f.p ? ' now' : ''}${bxOut(f)}" role="button" data-bplay="${esc(f.p)}"><i>${ic('note')}</i><p><b class="one">${esc(bxName(f.p))}</b><span class="one">${esc([f.d ? fmt(f.d) : '', f.t && !nm.endsWith(f.t) ? f.t : '', f.ar].filter(Boolean).join(' · ') || bxMB(f.s))}</span></p>${bxBtn(f)}</div>`; }).join(''));
+  h += sec('음악', x.a, x.a.map(f => { const nm = bxName(f.p).replace(/\.[^.]+$/, ''); return `<div class="bxf${now === BXP + f.p ? ' now' : ''}${bxOut(f)}" role="button" data-bplay="${esc(f.p)}"><i>${ic('note')}</i><p><b class="one">${esc(titled && f.t || bxName(f.p))}</b><span class="one">${esc([f.d ? fmt(f.d) : '', !titled && f.t && !nm.endsWith(f.t) ? f.t : '', f.ar].filter(Boolean).join(' · ') || bxMB(f.s))}</span></p>${bxBtn(f)}</div>`; }).join(''));
   h += sec('동영상', x.v, x.v.map(f => `<div class="bxf${bxOut(f)}" role="button" data-bvid="${esc(f.p)}"><i class="pic wide">${ic('film')}${bxPic(f)}</i><p><b class="one">${esc(bxName(f.p))}</b><span>${bxMB(f.s)}</span></p>${bxBtn(f)}</div>`).join(''));
   h += sec('이미지', x.i, `<div class="bxg">${x.i.map(f => `<button data-bimg="${esc(f.p)}" class="${bxOut(f)}" aria-label="${esc(bxName(f.p))}">${bxPic(f)}</button>`).join('')}</div>`);
   if (near.length) h += `<div class="sec"><b>폰에서 추가한 폴더</b><small>${near.length}개</small></div>${near.map(dirRow).join('')}`;
-  if (!x.dirs.length && !x.a.length && !x.v.length && !x.i.length) h += `<p class="empty">${bxOnly() ? '폰에 받은 파일이 아직 없어요.' : path ? '비어 있는 폴더예요.' : '아직 비어 있어요. PC 앱이나 아래 버튼으로 볼 폴더를 추가해 주세요.'}</p>`;
-  if (!path) h += '<div class="fl"><button class="lk" data-bact="add">폰 폴더 추가</button></div>';
-  if (mine) h += `<div class="fl"><p class="note">폰의 「${esc(mine.p)}」 폴더예요.</p><button class="lk" data-bact="drop">목록에서 빼기</button></div>`;
+  if (!x.dirs.length && !x.a.length && !x.v.length && !x.i.length) h += `<p class="empty">${bxOnly() ? '폰에 받은 파일이 아직 없어요.' : path ? '비어 있는 폴더예요.' : '아직 비어 있어요. PC 앱이나 오른쪽 위 설정에서 볼 폴더를 추가해 주세요.'}</p>`;
   return h;
 };
+VIEWS.boxset = () => { const I = info();
+  return backLink(bx.name) + headBig(bx.name + ' 설정') + `<div class="set"><div class="h">재생</div><div class="card">${segRow('boxJoin', '곡이 넘어갈 때', JOINS, I.boxJoin || 'plain')}${I.boxJoin === 'fade' ? xfRow('bxf', I.boxXfade || 5) : ''}${segRow('boxStop', '곡이 끝나면', ENDS, I.boxStop ? 1 : 0)}${segRow('boxSkip', '앞뒤로 넘기는 간격', [5, 15, 30, 60].map(n => [n, n + '초']), pref('boxSkip', 15))}${tgRow('boxKeep', '듣던 곳에서 이어 듣기', '10분이 넘는 곡은 멈춘 곳을 기억해요', I.boxKeep !== false)}</div>
+    <div class="h">보기</div><div class="card">${bxTg('boxLast', '마지막에 보던 폴더에서 열기', '끄면 항상 첫 화면이 열려요')}${bxTg('boxTitle', '파일 이름 대신 제목 보기', '제목이 없는 곡은 파일 이름으로 보여요')}</div>
+    <div class="h">폰에서 추가한 폴더</div><div class="card">${bx.mine.map(m => `<div class="r">${FOLD}<p><b class="one">${esc(m.n)}</b><span class="one">${esc(m.p)}</span></p><button class="lk" data-bdrop="${esc(m.n)}">빼기</button></div>`).join('')}<button class="r" data-bact="add"><p><b class="ac">폴더 추가</b></p></button></div></div>`; };
+const bxTg = (k, t, sub) => `<button class="r" data-bpref="${k}"><p><b>${t}</b><span>${sub}</span></p><span class="tg${pref(k, false) ? ' on' : ''}"></span></button>`;
+async function bxDrop(n){
+  try{ await run('boxDrop', n); }catch(e){ return toast(e.message, 4000); }
+  if (bx.s?.item?.k.startsWith(BXP + '폰:' + n + '/')){ bx.s = null; bxBar(); bxLeave(); } bx.mine = bx.mine.filter(m => m.n !== n); render(); bxLoad(); toast('목록에서 뺐어요. 파일은 그대로 있어요.', 3000);
+}
 const bxAsk = f => bxHas(f) ? Promise.resolve(true) : bx.from === 'cache' ? (toast('폰에 없는 파일이에요. PC에 연결되면 열 수 있어요', 3500), Promise.resolve(false)) : okToStream([{k: BXP + f.p}]);
 async function bxPlay(p){
   if (bx.s?.item?.k === BXP + p) return cmd('toggle');
   const l = here().shown.a.filter(f => bx.from !== 'cache' || bxHas(f)), f = here().shown.a.find(f => f.p === p); if (!f || !(await bxAsk(f))) return;
-  setPref('boxAt', here().path); cmd('box', JSON.stringify({items: l.map(f => ({k: BXP + f.p, t: bxName(f.p), ar: f.ar || '', al: '', ak: '', cv: '', d: f.d || 0, sub: [f.t && !bxName(f.p).includes(f.t) ? f.t : '', f.ar].filter(Boolean).join(' · ')})), index: l.indexOf(f), repeat: bx.rep}));
+  setPref('boxAt', here().path); cmd('box', JSON.stringify({items: l.map(f => ({k: BXP + f.p, t: pref('boxTitle', false) && f.t || bxName(f.p), ar: f.ar || '', al: '', ak: '', cv: '', d: f.d || 0, sub: [!pref('boxTitle', false) && f.t && !bxName(f.p).includes(f.t) ? f.t : '', f.ar].filter(Boolean).join(' · ')})), index: l.indexOf(f), repeat: bx.rep}));
 }
 $('#view').parentElement.addEventListener('click', async e => {
-  if (here().v !== 'box' || !e.target.closest('#view')) return; if (longFired) return; const b = s => e.target.closest(s), g = b('[data-bget]'), d = b('[data-bdir]'), p = b('[data-bplay]'), v = b('[data-bvid]'), i = b('[data-bimg]'), t = b('[data-bhere]'), a = b('[data-bact]')?.dataset.bact;
+  if (longFired || !e.target.closest('#view')) return;
+  if (here().v === 'boxset'){ const x = e.target.closest('[data-bpref],[data-bdrop],[data-bact]')?.dataset; if (!x) return; if (x.bdrop) return bxDrop(x.bdrop); if (x.bact === 'add') return okFiles() && go({v: 'dirs', m: 'box', p: '', from: bx.name + ' 설정'}); setPref(x.bpref, !pref(x.bpref, false)); const y = scrollY; render(); return scrollTo(0, y); }
+  if (here().v !== 'box') return; const b = s => e.target.closest(s), g = b('[data-bget]'), d = b('[data-bdir]'), p = b('[data-bplay]'), v = b('[data-bvid]'), i = b('[data-bimg]'), t = b('[data-bhere]'), a = b('[data-bact]')?.dataset.bact;
   if (g){ const f = bx.d.files.find(f => f.p === g.dataset.bget); return f && bxKeep([f], bxName(f.p)); }
   if (d) return go({v: 'box', path: d.dataset.bdir}); if (p) return bxPlay(p.dataset.bplay);
   if (v){ const f = here().shown.v.find(f => f.p === v.dataset.bvid); if (await bxAsk(f)) run('boxVideo', {p: f.p}).catch(e => toast(e.message)); return; }
   if (i){ const l = here().shown.i.filter(f => bx.from !== 'cache' || bxHas(f)), n = l.findIndex(f => f.p === i.dataset.bimg); if (n < 0) return bxAsk({p: '', s: 1}); return bxShow(l, n); }
   if (t){ setPref('boxHere', t.dataset.bhere === '1'); render(); return; }
-  if (a === 'add') return okFiles() && go({v: 'dirs', m: 'box', p: '', from: bx.d?.name || '서랍'});
-  if (a === 'drop'){ const n = here().path.slice(2); try{ await run('boxDrop', n); if (bx.s?.item?.k.startsWith(BXP + '폰:' + n + '/')){ bx.s = null; bxBar(); bxLeave(); } stacks[tab].pop(); render(); bxLoad(); toast('목록에서 뺐어요. 파일은 그대로 있어요.', 3000); }catch(e){ toast(e.message, 4000); } return; }
+  if (a === 'set') return go({v: 'boxset'});
   if (a === 'sort') bxSortSheet(); if (a === 'get') bxKeep(bx.d.files.filter(f => f.p.startsWith(here().path + '/')), bxName(here().path));
 });
 function bxSortSheet(){
@@ -2452,8 +2473,9 @@ const bxPos = () => { const s = bx.s; return s ? Math.min(s.at + (s.playing && !
 function bxBar(){
   const s = bx.s, b = $('#bxb'), it = s?.item; b.hidden = !it; $('#app').classList.toggle('boxed', !!it); clearInterval(bx.t); if (!it){ b.innerHTML = b.dataset.k = ''; if (!lastState?.item) document.documentElement.style.setProperty('--dock', '60px'); return; }
   document.documentElement.style.setProperty('--dock', '178px');
+  const sk = pref('boxSkip', 15);
   if (b.dataset.k !== it.k){ b.dataset.k = it.k; b.innerHTML = `<p><b class="one">${esc(it.t)}</b><span class="one"></span></p><div class="ln"><i></i><u></u></div><div class="tm"><span></span><span></span></div>
-    <div class="ct"><button data-bc="rep" class="rp" aria-label="반복">${ic('repeat')}<i></i></button><button data-bc="-15" class="s15" aria-label="15초 뒤로">−15</button><button data-bc="prev" aria-label="이전">${icf('prev')}</button><button data-bc="toggle" class="pc" aria-label="재생 / 일시정지"></button><button data-bc="next" aria-label="다음">${icf('next')}</button><button data-bc="15" class="s15" aria-label="15초 앞으로">+15</button><button data-bc="out" class="rp" aria-label="멈추고 닫기">${ic('x')}</button></div>`; }
+    <div class="ct"><button data-bc="rep" class="rp" aria-label="반복">${ic('repeat')}<i></i></button><button data-bc="-${sk}" class="s15" aria-label="${sk}초 뒤로">−${sk}</button><button data-bc="prev" aria-label="이전">${icf('prev')}</button><button data-bc="toggle" class="pc" aria-label="재생 / 일시정지"></button><button data-bc="next" aria-label="다음">${icf('next')}</button><button data-bc="${sk}" class="s15" aria-label="${sk}초 앞으로">+${sk}</button><button data-bc="out" class="rp" aria-label="멈추고 닫기">${ic('x')}</button></div>`; }
   b.querySelector('p span').textContent = s.err || (s.buffering ? '불러오는 중…' : it.sub || ''); setIcon(b.querySelector('.pc'), s.playing || s.buffering ? 'pause' : 'play'); const r = b.querySelector('.rp'); r.classList.toggle('on', bx.rep !== 'off'); r.querySelector('i').textContent = bx.rep === 'one' ? '1' : '';
   bxTick(); bx.t = setInterval(() => { if (!document.hidden) bxTick(); }, 300);
 }

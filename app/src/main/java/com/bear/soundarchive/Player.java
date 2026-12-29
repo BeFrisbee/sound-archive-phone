@@ -297,7 +297,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		try { if (playing && !dimming && mp != null && prepared && old == null && soft() && mp.isPlaying()) letGo(); } catch (Exception ignored) {}
 		release();
 		JSONObject c = cur();
-		error = ""; counted = false; listened = 0; lastMs = -1; paceFrom = 0; loadedTo = 0; seekTo = Math.max(0, startMs);
+		error = ""; counted = false; listened = 0; lastMs = -1; paceFrom = 0; loadedTo = 0; seekTo = Math.max(0, startMs); if (box && seekTo == 0 && c != null) seekTo = kept(c.optString("k"));
 		prefs().edit().putInt(place(), seekTo).apply();   // the place belongs to this song, not to the one before
 		if (c == null) { hold(); state(); return; }
 		String k = c.optString("k"); if (!trying) { tries = 0; heard = false; } trying = false;
@@ -373,7 +373,9 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		tick();
 		if (nxt != null && nxtReady && playing && nxtItem == nextItem()) { takeNext(0); return; }
 		if (trial != null) { load(0, false); return; }   // heard to its end: it waits at its start
+		keepAt(0);
 		if ("one".equals(repeat)) { errors = 0; load(0, true); return; }
+		if (stops()) { load(0, false); note(); restLater(REST); return; }   // it waits at its start
 		next(false);
 	}
 
@@ -532,12 +534,27 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	}
 	JSONObject itemAt(int p) { return p < 0 || p >= order.size() ? null : items.optJSONObject(order.get(p)); }
 	JSONObject following() { if (trial != null) return null; JSONObject w = waiting(); return w != null ? w : itemAt(nextPos()); }
-	JSONObject nextItem() { return "one".equals(repeat) ? null : following(); }
-	boolean gapless() { return prefs().getBoolean("gapless", true); }
+	JSONObject nextItem() { if ("one".equals(repeat) || stops()) return null; JSONObject f = following(); return f != null && box && kept(f.optString("k")) > 0 ? null : f; }
+	/** The hidden folders have settings of their own: how songs join (plain | gap | fade), and whether the music stops after a song. */
+	String join() { return prefs().getString("boxJoin", "plain"); }
+	boolean stops() { return trial == null && prefs().getBoolean(box ? "boxStop" : "stop", false); }
+	boolean gapless() { return box ? "gap".equals(join()) : prefs().getBoolean("gapless", true); }
+	/* Long recordings there go on from where they were left. */
+	static final int LONG = 10 * 60 * 1000, KEEP = 200; private JSONObject places;
+	private JSONObject places() { if (places == null) try { places = new JSONObject(prefs().getString("boxpos", "{}")); } catch (Exception e) { places = new JSONObject(); } return places; }
+	int kept(String k) { return prefs().getBoolean("boxKeep", true) ? places().optInt(k) : 0; }
+	void keepAt(int ms) {
+		String k = curKey(); if (!box || k == null || !prefs().getBoolean("boxKeep", true)) return;
+		try {
+			int d = mp.getDuration(); if (d < LONG) return; JSONObject p = places(); p.remove(k); if (ms > 5000 && ms < d - 10000) p.put(k, ms);
+			while (p.length() > KEEP) p.remove(p.keys().next());
+			prefs().edit().putString("boxpos", p.toString()).apply();
+		} catch (Exception ignored) {}
+	}
 	/** Milliseconds the two songs overlap: songs of one album join without it unless asked, as on the PC. */
 	int lead(JSONObject to) {
-		int s = prefs().getInt("xfade", 0); JSONObject c = cur(); if (s <= 0 || to == null || c == null) return 0;
-		if (!prefs().getBoolean("xfadeAlbum", false) && c.optString("ak").equals(to.optString("ak"))) return 0;
+		int s = box ? "fade".equals(join()) ? prefs().getInt("boxXfade", 5) : 0 : prefs().getInt("xfade", 0); JSONObject c = cur(); if (s <= 0 || to == null || c == null) return 0;
+		if (!box && !prefs().getBoolean("xfadeAlbum", false) && c.optString("ak").equals(to.optString("ak"))) return 0;
 		int ms = Math.min(12, s) * 1000;
 		try { int d = mp.getDuration(); if (d > 0) ms = Math.min(ms, d / 2); if (nxtReady) { d = nxt.getDuration(); if (d > 0) ms = Math.min(ms, d / 2); } } catch (Exception ignored) {}
 		return ms;
@@ -804,7 +821,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		savePlace();
 	}
 	void savePlace() {
-		if (box) { if (mp != null && prepared) try { prefs().edit().putInt(place(), mp.getCurrentPosition()).apply(); } catch (Exception ignored) {} return; }
+		if (box) { if (mp != null && prepared) try { int at = mp.getCurrentPosition(); prefs().edit().putInt(place(), at).apply(); if (playing || at > 0) keepAt(at); } catch (Exception ignored) {} return; }
 		SharedPreferences.Editor e = prefs().edit().putInt("pp", pos).putBoolean("psh", shuffle).putString("prep", repeat);
 		if (mp != null && prepared) try { e.putInt(place(), mp.getCurrentPosition()); } catch (Exception ignored) {}
 		else if (cur() == null) e.putInt(place(), 0);
