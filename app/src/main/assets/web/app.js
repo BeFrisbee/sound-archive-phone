@@ -33,6 +33,7 @@ const P = {
   cloud: '<path d="M17.5 19H8a5 5 0 1 1 1.2-9.86A6 6 0 0 1 20.5 11a4 4 0 0 1-3 8z"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  dig: '<path d="M3 5h4v4H3zM3 15h4v4H3zM7 7h4v10H7M11 12h5M16 10h5v4h-5z"/>',
   queue: '<path d="M4 6h12M4 11h12M4 16h7"/><path d="M15 14.500v6l5-3z" fill="currentColor"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',
   listadd: '<path d="M4 6h15M4 11h9M4 16h7M17 12v8M13 16h8"/>',
@@ -144,6 +145,7 @@ function applyOp(o){ dataN++; libKey = '';
   if (o.t === 'ex'){ o.v ? exSet.add(o.k) : exSet.delete(o.k); return; }
   if (o.t === 'rate'){ const bag = o.a ? lib.ra : lib.rt; if (o.v) bag[o.k] = o.v; else delete bag[o.k]; }
   else if (o.t === 'play'){ const d = lib.days[o.day] ||= {}; d[o.k] = (d[o.k] || 0) + (o.n || 1); lib.total[o.k] = (lib.total[o.k] || 0) + (o.n || 1); }
+  else if (o.t === 'digWin'){ lib.wins ||= []; if (!lib.wins.some(w => w.k === o.k && Date.parse(w.at) === o.at)) lib.wins.unshift({k: o.k, title: o.title, artist: o.artist, size: o.size, at: new Date(o.at || Date.now()).toISOString()}); }
   else if (o.t === 'listAdd'){ const l = lib.lists.find(x => x.id === o.id); if (l) for (const k of o.keys) if (!l.items.includes(k)) l.items.push(k); }
   else if (o.t === 'listNew'){ if (!lib.lists.some(x => x.tmp === o.tmp)) lib.lists.push({id: 'tmp:' + o.tmp, tmp: o.tmp, name: o.name, items: [...o.keys]}); }
 }
@@ -341,6 +343,7 @@ function back(){
   if (moving){ setMoving(''); return true; }
   if (sel && !npOpen && !lyOpen && $('#sheet').hidden){ endSel(); return true; }
   if (!$('#sheet').hidden){ closeSheet(); return true; }
+  if (dig) return dgBack();
   if (npOpen){ closeNp(); return true; }
   if (lyOpen){ lyBack(); return true; }
   if (stacks[tab].length > 1){ const view = here(); move('back', () => { stacks[tab].pop(); arrive(); }, {view}); return true; }
@@ -470,9 +473,9 @@ VIEWS.home = () => {
   if (!lib) return h + noLib();
   today = lib.today && tracks.get(lib.today) || null;
   if (off) h += `<p class="note">${local.size ? `폰에 있는 ${local.size}곡을 들을 수 있어요.` : '폰에 받아 둔 곡이 없어요. PC에 연결되면 앨범을 폰에 받을 수 있어요.'}</p>`;
-  if (today){ const v = rating(today.k), done = v > 0 || isEx(today.k);
-    h += `<div class="today${done ? ' done' : ''}${away(today)}" role="button" data-play="${esc(today.k)}" data-ctx="album" data-long="track">${cvHtml(today.a, '', 2)}<div class="tx"><small>오늘의 곡${done ? ' · 평가 완료' : ''}</small><b class="one">${esc(today.t)}</b><span class="s one">${esc([today.ar, today.a.t].filter(Boolean).join(' · '))}</span>${isEx(today.k) ? '' : starHtml(v, 's-day', 't:' + today.k)}</div><span class="pc" id="today-pp">${icf(todayOn() ? 'pause' : 'play')}</span></div>`; }
-  h += `<div class="qa"><button data-act="queue">${ic('queue')}<p><b>큐</b><span id="qa-n">${qaText()}</span></p></button><button data-act="tab:lists">${ic('list')}<p><b>재생목록</b><span>${lib.lists.length ? lib.lists.length + '개' : '아직 없음'}</span></p></button></div>`;
+  if (today){ const v = rating(today.k), done = v > 0 || isEx(today.k), left = done ? unrated().length : 0;
+    h += `<div class="today${done ? ' done' : ''}${away(today)}" role="button" data-play="${esc(today.k)}" data-ctx="album" data-long="track">${cvHtml(today.a, '', 2)}<div class="tx"><small>오늘의 곡${done ? ' · 평가 완료' : ''}</small><b class="one">${esc(today.t)}</b><span class="s one">${esc([today.ar, today.a.t].filter(Boolean).join(' · '))}</span>${isEx(today.k) ? '' : starHtml(v, 's-day', 't:' + today.k)}</div><span class="pc" id="today-pp">${icf(todayOn() ? 'pause' : 'play')}</span>${left ? `<div class="tmore"><span>평가 안 한 곡 ${left.toLocaleString()}곡 남음</span><button data-dg="more">한 곡 더</button></div>` : ''}</div>`; }
+  h += `<div class="qa"><button data-act="queue">${ic('queue')}<p><b>큐</b><span id="qa-n">${qaText()}</span></p></button><button data-act="tab:lists">${ic('list')}<p><b>재생목록</b><span>${lib.lists.length ? lib.lists.length + '개' : '아직 없음'}</span></p></button><button data-act="dig">${ic('dig')}<p><b>디깅</b><span>곡 대결</span></p></button></div>`;
   const rec = recentAlbums(20);
   if (rec.length) h += `<div class="sec"><b>최근 들은 앨범</b></div><div class="car">${rec.map(([a, d]) => albCard(a, a.ar || agoText(d))).join('')}</div>`;
   // a tap picks the ranking; a swipe goes through its periods
@@ -857,7 +860,7 @@ document.addEventListener('touchstart', e => {
   if (e.touches.length !== 1){ if (sb?.on) sbStay(sb, 0); sb = null; return; }
   sb = null;
   if (stacks[tab].length < 2 || here().v === 'rank' || npOpen || lyOpen || moving || sel || dnd || !$('#sheet').hidden) return;   // the ranking uses the swipe for its periods
-  if (!e.target.closest('#view') || e.target.closest('.stars.live,.car,.pgs,.grip,.tabs,input')) return;
+  if (!e.target.closest('#view') || e.target.closest('.stars.live,.car,.pgs,.gs,.grip,.tabs,input')) return;
   const p = e.touches[0]; sb = {x: p.clientX, y: p.clientY, dx: 0, on: false, lx: p.clientX, lt: e.timeStamp, vx: 0};
 }, {passive: true});
 document.addEventListener('touchmove', e => {
@@ -1098,6 +1101,8 @@ function shuffled(list){ const a = [...list]; for (let i = a.length - 1; i > 0; 
 window.SA_state = s => {
   const prevK = nowKey(), prevQv = lastState?.qv;
   lastState = s; stateAt = performance.now();
+  if (dig){ dgPaint(); if (s.counted !== countedSeen){ countedSeen = s.counted; if (s.counted && lib) applyOp({t: 'play', k: s.counted, day: dayKey()}); } return; }   // a match lies over everything else
+  if (s.trial){ if (Date.now() - dgLeft > 1000){ dgLeft = Date.now(); cmd('tryEnd'); } return; }   // left over: the page was loaded anew in the middle of a match
   paintMini(); if (npOpen) paintNp(); else if (prevK !== nowKey() || !npDrawn) (window.requestIdleCallback || setTimeout)(() => { if (!npOpen && lastState?.item) paintNp(); });   // made ready while nobody is looking
   if (lyOpen){ if (prevK !== nowKey()) openLy(lyFrom); else paintLyDock(); }
   paintAmbient();
@@ -1108,7 +1113,7 @@ window.SA_state = s => {
   if (s.counted !== countedSeen){ countedSeen = s.counted; if (s.counted && lib){ applyOp({t: 'play', k: s.counted, day: dayKey()}); } }
   if (prevQv !== s.qv && !$('#sheet').hidden && $('#sheet .q') && !dnd) queueSheet($('#sheet').scrollTop);
 };
-let countedSeen = null;
+let countedSeen = null, dgLeft = 0;
 const posNow = () => { if (!lastState) return 0; const p = lastState.at + (lastState.playing ? performance.now() - stateAt : 0); return Math.min(p, lastState.dur || p) / 1000; };
 // play and pause are one drawing in two halves that change shape (app.css)
 const PP = '<svg class="i f pp2" viewBox="0 0 24 24"><path/><path/></svg>';
@@ -1455,7 +1460,7 @@ function openSheet(html, kind){ document.querySelectorAll('.sheet-o,.bg-o').forE
   clearTimeout(sheetT); for (const x of ['#sheet', '#sheet-bg']) $(x).style.pointerEvents = 'none'; sheetT = setTimeout(() => { for (const x of ['#sheet', '#sheet-bg']) $(x).style.pointerEvents = ''; }, 120); }
 // the screen behind steps back a little while a sheet is up
 let sinkAn = null;
-function sink(on){ const v = $('#view'), was = $('#app').classList.contains('sunk'); if (on && was) return; if (on) sinkAn?.cancel(); if (on && !v.querySelector('.cta,.tdb,.two,.sf')) $('#app').style.setProperty('--so', Math.round(scrollY + innerHeight * .46) + 'px'); else on = false; if (was && !on && !calmly.matches){ const O = {transformOrigin: '50% ' + $('#app').style.getPropertyValue('--so')}; sinkAn = v.animate([{transform: 'scale(.94)', ...O}, {transform: 'none', ...O}], {duration: 280, easing: OUT}); } $('#app').classList.toggle('sunk', on); }
+function sink(on){ const v = $('#view'), was = $('#app').classList.contains('sunk'); if (on && was) return; if (on) sinkAn?.cancel(); if (on && !v.querySelector('.cta,.tdb,.two,.sf,.btm')) $('#app').style.setProperty('--so', Math.round(scrollY + innerHeight * .46) + 'px'); else on = false; if (was && !on && !calmly.matches){ const O = {transformOrigin: '50% ' + $('#app').style.getPropertyValue('--so')}; sinkAn = v.animate([{transform: 'scale(.94)', ...O}, {transform: 'none', ...O}], {duration: 280, easing: OUT}); } $('#app').classList.toggle('sunk', on); }
 function sheetOut(){
   const el = $('#sheet'); if (el.hidden || calmly.matches) return;
   const o = el.cloneNode(true), b = $('#sheet-bg').cloneNode(), dark = getComputedStyle($('#sheet-bg')).backgroundColor, card = el.classList.contains('card'), pop = el.classList.contains('pop'); o.removeAttribute('id'); o.classList.add('sheet-o'); b.removeAttribute('id'); b.className = 'bg-o'; b.style.background = dark;
@@ -1545,6 +1550,283 @@ function queueSheet(keep){
     const j = e.target.closest('[data-jump]'); if (j){ cmd('jump', j.dataset.jump); closeSheet(); } };
   if (keep != null){ $('#sheet').scrollTop = keep; return; }
   requestAnimationFrame(() => { const now = $('#sheet .tr.now'); if (now) $('#sheet').scrollTop = now.offsetTop - 120; });
+}
+
+/* ---------- 디깅: tournament and tiebreak, the same two as on the PC ----------
+   The start screen is an ordinary page. A match covers the whole screen: one card shared by two covers, whose edge is pushed over by the song that plays.
+   The card only shows; the two buttons below play (tap) and choose (hold). The songs are played beside what was playing, which comes back when it is over. */
+let dig = null;   // the contest that is open: {kind, stage: match | win | result, ...}
+const dgSet = {kind: pref('digKind', 'tour'), size: pref('digSize', 16), scope: 'all', path: null, noEx: pref('digNoEx', true), star: 0};
+const dgOff = () => libFrom === 'cache', dgCan = k => tracks.has(k) && (!dgOff() || local.has(k));   // without the PC only what is on the phone can play
+const dgStar = v => '★' + (Number.isInteger(v) ? v : v.toFixed(1)), roundName = n => n === 2 ? '결승' : n === 4 ? '준결승' : n + '강';
+const unrated = () => { const out = []; for (const k of tracks.keys()) if (!rating(k) && !isEx(k) && dgCan(k)) out.push(k); return out; };
+function digMore(){
+  const pool = unrated().filter(k => k !== today?.k && k !== nowKey()); if (!pool.length) return toast('평가 안 한 곡이 더 없어요');
+  const t = tracks.get(pool[Math.floor(Math.random() * pool.length)]), l = songsOf(t.a); playList(l, Math.max(0, l.indexOf(t)));
+}
+function dgPool(scope){
+  if (!lib) return []; const n = scope === 'folder' && dgSet.path && nodeAt(dgSet.path), l = n ? allAlbums(n).flatMap(a => a.tracks) : [...tracks.values()];
+  return l.filter(t => (scope !== 'phone' || local.has(t.k)) && dgCan(t.k) && !(dgSet.noEx && isEx(t.k))).map(t => t.k);
+}
+// the stars that at least two songs share, each in the order of the ranking
+function tieGroups(all){ const m = new Map(); for (const k of ratedKeys(false)){ if (!all && !dgCan(k)) continue; const v = lib.rt[k]; if (!m.has(v)) m.set(v, []); m.get(v).push(k); } return m; }
+const dgTies = () => [...tieGroups()].filter(([, ks]) => ks.length > 1);
+const dgSize = n => [32, 16, 8].find(s => s <= dgSet.size && s <= n) || (n >= 2 ? 2 ** Math.floor(Math.log2(Math.min(n, 8))) : 0);
+const pickOf = l => l[Math.floor(Math.random() * l.length)], dgOffd = 'calc(100vh - var(--st) - var(--sb) - var(--dock) - ';
+// the wall of covers behind the three pages: albums with good stars first, the same ones until the app is opened again
+let dgWall = [];
+function wallHtml(){
+  if (!dgWall.length || dgWall.some(k => !albumsByKey.has(k))){ const l = lib.albums.filter(a => !a.l), good = shuffled(l.filter(a => albumRating(a.k) >= 4 || a.tracks.some(t => rating(t.k) >= 4.5))); dgWall = [...good, ...shuffled(l.filter(a => !good.includes(a)))].slice(0, 36).map(a => a.k); }
+  return dgWall.length ? `<div class="wall"><div>${Array.from({length: 36}, (_, n) => cvHtml(albumsByKey.get(dgWall[n % dgWall.length]))).join('')}</div></div>` : '';
+}
+const TROPHY = '<svg class="i" viewBox="0 0 24 24"><path d="M8 21h8M12 16.500V21M7 3.500h10V9a5 5 0 0 1-10 0z"/><path d="M17 5.500h2.500V7a3.500 3.500 0 0 1-3 3.400M7 5.500H4.500V7a3.500 3.500 0 0 0 3 3.400"/></svg>', SPLIT = '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M14.500 5v14"/></svg>';
+const dgWins = () => (lib?.wins || []).map(w => ({...w, tr: tracks.get(w.k)}));
+VIEWS.dig = () => {
+  let h = backLink('홈') + headBig('디깅'); if (!lib) return h + noLib();
+  const st = new Map(); let n = 0, sum = 0, all = 0; for (const k of tracks.keys()){ if (isEx(k)) continue; all++; const v = rating(k); if (!v) continue; n++; sum += v; st.set(v, (st.get(v) || 0) + 1); }
+  const steps = [.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5].filter(v => v > .5 || st.has(v)), top = Math.max(1, ...st.values()), pc = all ? Math.floor(n / all * 100) : 0, w = dgWins()[0];
+  h = wallHtml() + h + `<div class="glass st1"><div class="t1"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50"/><circle class="f" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="${pc} 100"/><text x="60" y="68.500">${pc}%</text></svg><div><b>${n.toLocaleString()}곡</b><span>별점을 매겼어요</span><span>${all - n ? `남은 곡 ${(all - n).toLocaleString()}곡` : '모든 곡을 평가했어요'}</span></div></div>
+    <div class="brs">${steps.map(v => `<div><i style="height:${Math.max(st.has(v) ? 5 : 0, (st.get(v) || 0) / top * 100)}%"></i><span>${v}</span></div>`).join('')}</div></div>
+    <div class="st2"><button class="glass" data-dg="wins">${w?.tr ? cvHtml(w.tr.a) : `<span class="cv no">${TROPHY}</span>`}<p><span>지난 우승곡</span><b class="one">${w ? esc(w.tr?.t || w.title) : '아직 없어요'}</b></p></button><div class="glass"><p><span>평균 별점</span><b><em>★</em> ${n ? (sum / n).toFixed(1) : '-'}</b></p></div></div>`;
+  return h + `<div class="btm b2"><button data-dg="open:digT">${ic('dig')}<b>토너먼트</b><span>8 · 16 · 32강</span></button><button data-dg="open:digB">${SPLIT}<b>타이브레이크</b><span>같은 별점끼리</span></button></div>`;
+};
+/* What may come up, never a fixed draw: every place shows a song that could stand there, and one after another they turn into others. */
+let dgShow = null, dgSpinT = 0;   // {kind, pool | pairs, step}
+VIEWS.digT = () => {
+  const h = backLink('디깅') + headBig('토너먼트'); if (!lib) return h + noLib();
+  if (dgSet.scope === 'folder' && !(dgSet.path && nodeAt(dgSet.path))) dgSet.scope = 'all'; dgSpin();
+  const w = dgWins().filter(x => x.tr).slice(0, 5);
+  return wallHtml() + h + `${w.length ? `<button class="wn" data-dg="wins"><span>지난 우승곡</span>${w.map(x => cvHtml(x.tr.a)).join('')}</button>` : ''}<div class="glass pan" id="dgp" style="height:max(200px,${dgOffd}${w.length ? 352 : 298}px))">${dgBracket()}</div><div class="btm" id="dgb">${dgBtmT()}</div>`;
+};
+function dgBracket(){
+  const pool = dgPool(dgSet.scope), n = dgSize(pool.length); dgShow = {kind: 'tour', pool, n};
+  if (!n) return '<p class="empty">이 범위에는 겨룰 곡이 부족해요.</p>';
+  const side = n / 2, W = innerWidth - 32, mid = 92, pad = 15, cw = Math.min(46, 260 / side - 4), per = Math.log2(side) || .4, step = ((W - mid) / 2 - pad - cw - 8) / (per + .5), used = new Set(); let d = '', cv = '';
+  for (const s of [0, 1]){ const X = x => s ? W - x : x; let ys = Array.from({length: side}, (_, i) => (i + .5) * 1000 / side), x = pad + cw + 4;
+    ys.forEach((y, i) => { cv += dgSlot(`${s ? 'right' : 'left'}:${pad}px;top:${y / 10}%;--d:${(i + s * .5) * 260 / side}ms`, used); });
+    while (ys.length > 1){ const nx = x + step, ny = []; for (let i = 0; i < ys.length; i += 2){ d += `M${X(x)} ${ys[i]}H${X(nx)}V${ys[i + 1]}H${X(x)}`; ny.push((ys[i] + ys[i + 1]) / 2); } ys = ny; x = nx; }
+    d += `M${X(x)} 500H${X(W / 2 - mid / 2 - 4)}`; }
+  return `<div class="brk" style="--cw:min(46px,calc(100cqh / ${side} - 5px))"><svg viewBox="0 0 ${W} 1000" preserveAspectRatio="none"><path d="${d}"/></svg>${cv}<span class="cup">${TROPHY}</span></div><small>시작할 때마다 새로 뽑아요</small>`;
+}
+function dgFresh(pool, used){ let t = null; for (let i = 0; i < 12; i++){ t = tracks.get(pickOf(pool)); if (!used.has(t.a.k)) break; } used.add(t.a.k); return t; }
+const dgSlot = (css, used) => { const t = dgFresh(dgShow.pool, used); return cvHtml(t.a, 'sl').replace('<span class="cv', `<span data-a="${esc(t.a.k)}" style="${css}" class="cv`).replace('loading="lazy" ', ''); };
+function dgBtmT(){
+  const n = dgShow.pool.length, size = dgShow.n, scope = dgSet.scope === 'folder' ? `「${esc(dgSet.path.at(-1))}」에서` : dgOff() || dgSet.scope === 'phone' ? '폰에 있는 곡에서' : '모든 곡에서';
+  return `<div class="seg">${[8, 16, 32].map(s => `<button data-dg="size:${s}" aria-pressed="${s === size}"${n < s ? ' disabled' : ''}>${s}강</button>`).join('')}</div><button class="ln1" data-dg="scope">${ic('folder')}<p><b class="one">${scope}</b><span>${n.toLocaleString()}곡${dgSet.noEx ? ' · 평점 제외 곡 빼고' : ''}</span></p>${ic('right')}</button><button class="gob" data-dg="start:tour"${size ? '' : ' disabled'}>${size ? `${icf('play')}${size - 1}판 시작` : '곡이 부족해요'}</button>`;
+}
+VIEWS.digB = () => {
+  const h = backLink('디깅') + headBig('타이브레이크'); if (!lib) return h + noLib();
+  const g = dgTies(); if (!g.length) return wallHtml() + h + `<div class="glass" style="padding:8px 0"><p class="empty">별점이 같은 곡이 두 곡 이상 있어야 해요.</p></div>`;
+  if (dgSet.star && !g.some(([v]) => v === dgSet.star)) dgSet.star = 0; dgPairs(g); dgSpin();
+  const card = (v, l, n) => `<button data-dg="star:${v}" aria-pressed="${v === dgSet.star}"><b>${l}</b><span>${n.toLocaleString()}곡</span></button>`;
+  return wallHtml() + h + `<div class="glass pan tie" id="dgp" style="height:max(230px,${dgOffd}272px))">${dgDuo()}</div><div class="btm" id="dgb"><div class="gs">${card(0, '전부', g.reduce((n, x) => n + x[1].length, 0))}${g.map(([v, ks]) => card(v, dgStar(v), ks.length)).join('')}</div><button class="gob g" data-dg="start:tie">${icf('play')}<span>${dgSet.star ? dgStar(dgSet.star) + '끼리' : '전부'} 시작</span></button></div>`;
+};
+function dgPairs(g = dgTies()){ dgShow = {kind: 'tie', g: g.filter(([v]) => !dgSet.star || v === dgSet.star), step: 0}; dgShow.pair = dgPairOf(); }
+function dgPairOf(){ const l = dgShow.g, all = l.reduce((n, x) => n + x[1].length, 0); let at = Math.random() * all, x = l[0]; for (const y of l){ x = y; if ((at -= y[1].length) < 0) break; } const a = pickOf(x[1]); let b = a; for (let i = 0; i < 14 && (b === a || tracks.get(b).a === tracks.get(a).a && i < 8); i++) b = pickOf(x[1]); if (b === a) b = x[1].find(k => k !== a); return [a, b].map(k => tracks.get(k)).concat(x[0]); }
+const dgNames = p => `${[0, 1].map(n => `<div><b class="one">${esc(p[n].t)}</b><small class="one">${esc(p[n].ar || p[n].a.t)}</small></div>`).join('')}<em>${dgStar(p[2])}</em>`;
+const dgDuo = () => { const p = dgShow.pair; return `<div class="duo"><div class="pn a"><img src="${coverUrl(p[0].a)}" alt=""></div><div class="pn b"><img src="${coverUrl(p[1].a)}" alt=""></div><i class="ln"></i><div class="kn"><em>VS</em></div></div><div class="nm2">${dgNames(p)}</div><small>고른 곡이 순위에서 바로 위로 올라가요</small>`; };
+// a picture turns into another: the new one rises over the old
+function dgTurn(box, a, delay = 0, s = '&s=1'){
+  const old = [...box.querySelectorAll('img')], im = new Image(); im.alt = ''; im.src = coverUrl(a) + s; im.onerror = () => im.remove();
+  im.decode().then(() => { if (!box.isConnected) return; box.append(im); im.animate([{opacity: 0, transform: s ? 'translate3d(0,34%,0)' : im.style.transform || 'none'}, {opacity: 1, transform: s ? 'none' : im.style.transform || 'none'}], {duration: 620, delay, easing: OUT, fill: 'backwards'}).finished.then(() => old.forEach(x => x.remove()), () => {}); }).catch(() => {}); return im;
+}
+function dgSpin(){ clearTimeout(dgSpinT); dgSpinT = setTimeout(dgTick, 60); }
+function dgTick(){
+  const v = here().v, box = $('#view #dgp'), d = dgShow; if (!box || !d || !['digT', 'digB'].includes(v)) return; const still = fx || sb?.on || dig || npOpen || lyOpen || document.hidden || !$('#sheet').hidden;
+  if (d.kind === 'tie'){
+    const el = box.querySelector('.duo'), G = {W: el.clientWidth, H: el.clientHeight}; if (!G.W) return; if (!d.on){ d.on = true; d.m = G.W / 2; dgDuoTo(el, G, d.m, 0); dgSpinT = setTimeout(dgTick, 900); return; }
+    if (still || calmly.matches){ dgSpinT = setTimeout(dgTick, 700); return; }
+    const k = d.step++ % 3; if (k < 2) dgDuoTo(el, G, G.W * (k ? .24 : .76), 1100);
+    else { const p = d.pair = dgPairOf(); dgDuoTo(el, G, G.W / 2, 900); [...el.querySelectorAll('.pn')].forEach((x, n) => { const o = x.querySelector('img:last-child'), im = new Image(); im.alt = ''; im.src = coverUrl(p[n].a); im.onerror = () => im.remove(); im.decode().then(() => { if (dgShow !== d || !x.isConnected) return; im.style.transform = getComputedStyle(o).transform; const w = document.createElement('div'); w.className = 'ov'; w.append(im); x.append(w); w.animate([{opacity: 0}, {opacity: 1}], {duration: 600, easing: 'ease'}).finished.then(() => { o.src = im.src; o.decode().catch(() => {}).then(() => w.remove()); }, () => {}); dgSame(im, o); }).catch(() => {}); });
+      const nm = box.querySelector('.nm2'); nm.animate([{opacity: 1}, {opacity: 0}], {duration: 220, fill: 'forwards'}).finished.then(a => { if (dgShow !== d) return; nm.innerHTML = dgNames(p); a.cancel(); nm.animate([{opacity: 0}, {opacity: 1}], {duration: 320}); }).catch(() => {}); }
+    dgSpinT = setTimeout(dgTick, 1750); return;
+  }
+  if (!still && !calmly.matches && d.n && d.on){ const sl = [...box.querySelectorAll('.sl')], x = sl.filter(e => e !== d.last)[Math.floor(Math.random() * (sl.length - 1))]; if (x){ d.last = x; const used = new Set(sl.map(e => e.dataset.a)), t = dgFresh(d.pool, used); if (t.a.k !== x.dataset.a){ x.dataset.a = t.a.k; dgTurn(x, t.a); } } }
+  dgSpinT = setTimeout(dgTick, d.on ? {32: 260, 16: 420}[d.n] || 680 : 900); d.on = true;
+}
+// the copy that fades in moves along with the picture under it
+function dgSame(im, o){ const go = () => { if (!im.isConnected) return; im.style.transform = getComputedStyle(o).transform; requestAnimationFrame(go); }; go(); }
+function dgDuoTo(el, G, to, ms){
+  const d = dgShow, from = d.m, l = m => { const x = dgLook(m, G); return [x.a, x.ai, x.b, x.bi, x.l, x.l]; }, els = ['.a', '.a img', '.b', '.b img', '.ln', '.kn'].map(s => el.querySelector(s)); d.m = to; const end = l(to); els.forEach((e, n) => { e.style.transform = end[n].transform; }); if (!ms) return;
+  const ea = u => u < .5 ? 4 * u * u * u : 1 - Math.pow(2 - 2 * u, 3) / 2, fr = Array.from({length: 21}, (_, i) => l(lerp(from, to, ea(i / 20)))); els.forEach((e, n) => e.animate(fr.map(f => f[n]), {duration: ms}));
+}
+// something was chosen: only what depends on it is drawn anew
+function dgRedraw(){ const p = $('#view #dgp'), b = $('#view #dgb'); if (!p || here().v !== 'digT') return render(); p.innerHTML = dgBracket(); b.innerHTML = dgBtmT(); dgSpin(); }
+function digTap(what, el){
+  const [c, x] = what.split(':');
+  if (c === 'more') return digMore();
+  if (c === 'open') return go({v: x});
+  if (c === 'wins') return dgWinSheet();
+  if (c === 'size'){ dgSet.size = +x; setPref('digSize', +x); dgRedraw(); }
+  else if (c === 'scope') dgScope();
+  else if (c === 'star'){ dgSet.star = +x; el.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === el)); el.scrollIntoView({behavior: 'smooth', inline: 'nearest', block: 'nearest'}); $('#dgb .gob span').textContent = (+x ? dgStar(+x) + '끼리' : '전부') + ' 시작'; const old = dgShow.m; dgPairs(); $('#dgp').innerHTML = dgDuo(); if (!calmly.matches) $('#dgp').animate([{opacity: .25}, {opacity: 1}], {duration: 340}); dgSpin(); }
+  else if (c === 'start'){ dgSet.kind = x; digStart(); }
+}
+function dgScope(){
+  const row = (s, l, c, end = '') => `<button data-s="${s}" aria-pressed="${dgSet.scope === s}"><i class="rd"></i><p class="one">${l}</p><span>${c}</span>${end}</button>`, n = s => dgPool(s).length.toLocaleString() + '곡';
+  openSheet(`<h3>어떤 곡에서 뽑을까요?</h3><div class="dgr in">${dgOff() ? row('all', '폰에 있는 곡만', n('all')) : row('all', '모든 곡', n('all')) + row('phone', '폰에 있는 곡만', n('phone'))}${row('folder', dgSet.scope === 'folder' ? esc(dgSet.path.at(-1)) : '폴더 고르기', dgSet.scope === 'folder' ? n('folder') : '', `<i class="ch">${ic('right')}</i>`)}<button data-s="ex"><p>평점 제외 곡은 빼기</p><span class="tg${dgSet.noEx ? ' on' : ''}"></span></button></div>`);
+  $('#sheet').onclick = e => { const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return; if (s === 'folder') return dgFolder(dgSet.path?.slice(0, -1) || []); if (s === 'ex'){ dgSet.noEx = !dgSet.noEx; setPref('digNoEx', dgSet.noEx); dgScope(); return dgRedraw(); } dgSet.scope = s; closeSheet(); dgRedraw(); };
+}
+function dgWinSheet(){
+  const l = dgWins().slice(0, 20); if (lib.ver < 8) return toast('PC 앱을 1.39.9로 업데이트하면 우승곡이 함께 기록돼요', 3500); if (!l.length) return toast('토너먼트를 마치면 우승곡이 여기 모여요');
+  openSheet(`<h3>지난 우승곡</h3><div class="rows">${l.map((w, i) => { const d = new Date(w.at); return `<button class="row" data-w="${i}"${w.tr ? '' : ' disabled'}>${cvHtml(w.tr?.a)}<p><b class="one">${esc(w.tr?.t || w.title)}</b><span class="one">${esc([w.tr?.ar || w.artist, `${d.getMonth() + 1}월 ${d.getDate()}일`].filter(Boolean).join(' · '))}</span></p><em class="dgw">${w.size}강</em></button>`; }).join('')}</div>`);
+  $('#sheet').onclick = e => { const b = e.target.closest('[data-w]'), t = b && l[+b.dataset.w].tr; if (!t) return; closeSheet(); const x = songsOf(t.a); playList(x, Math.max(0, x.indexOf(t))); };
+}
+// choosing a folder: a folder with others in it opens, the first row takes it as a whole
+function dgFolder(path){
+  const n = nodeAt(path) || tree, sum = x => allAlbums(x).reduce((s, a) => s + a.tracks.length, 0), kids = [...n.kids.values()].sort((a, b) => a.name.localeCompare(b.name, 'ko', {numeric: true}));
+  openSheet(`<h3>${path.length ? esc(n.name) : '폴더 고르기'}</h3><div class="dgr in">${path.length ? '' : `<button data-f="back">${ic('back')}<p>돌아가기</p></button>`}${path.length ? `<button data-f="up">${ic('back')}<p>위 폴더로</p></button><button data-f="this"><p><b>이 폴더 전체</b></p><span>${sum(n).toLocaleString()}곡</span></button>` : ''}${kids.map((k, i) => `<button data-f="${i}"><p class="one">${esc(k.name)}</p><span>${sum(k).toLocaleString()}곡</span>${k.kids.size ? `<i class="ch">${ic('right')}</i>` : ''}</button>`).join('')}</div>`);
+  const take = p => { closeSheet(); dgSet.path = p; dgSet.scope = 'folder'; dgRedraw(); };
+  $('#sheet').scrollTop = 0; $('#sheet').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; const f = b.dataset.f; if (f === 'up') return dgFolder(path.slice(0, -1)); if (f === 'back') return dgScope(); if (f === 'this') return take(n.path); const k = kids[+f]; k.kids.size ? dgFolder(k.path) : take(k.path); };
+}
+
+// ---- the contest ----
+async function digStart(){
+  if (dig || !lib) return; if (!SA) return toast('폰 앱 안에서만 재생돼요');
+  let d;
+  if (dgSet.kind === 'tour'){
+    const pool = dgPool(dgSet.scope), n = dgSize(pool.length); if (!n) return toast('곡이 부족해요');
+    d = {kind: 'tour', round: shuffled(pool).slice(0, n), next: [], m: 0, first: n};
+    if (!(await okToStream(d.round.map(k => tracks.get(k))))) return;
+  } else {
+    if (!dgTies().length) return; d = {kind: 'tie', star: dgSet.star, before: tieGroups(true), played: new Set(), touched: new Set(), seen: new Set(), n: 0};
+    if (!(await okToStream(dgTies().flatMap(([, ks]) => ks).slice(0, 200).map(k => tracks.get(k))))) return;
+  }
+  if (dig) return; dig = Object.assign(d, {stage: 'match', busy: false, lead: null, want: null, pos: {}});
+  if (d.kind === 'tie') d.ahead = tieDraw(d);
+  if (lastState?.playing) cmd('pause'); dgOpen(); dgNext(true);
+}
+// two songs with the same stars; a pair not shown before if there is one
+function tieDraw(d){
+  const g = dgTies().filter(([v]) => !d.star || v === d.star); if (!g.length) return null; const all = g.flatMap(([v, ks]) => ks.map(k => [v, k, ks])); let best = null;
+  for (let t = 0; t < 60; t++){ const [v, k1, ks] = all[Math.floor(Math.random() * all.length)]; let k2 = ks[Math.floor(Math.random() * (ks.length - 1))]; if (k2 === k1) k2 = ks.at(-1); const id = [k1, k2].sort().join('\n'); best = {v, pair: [k1, k2], id}; if (!d.seen.has(id)) break; }
+  d.seen.add(best.id); return best;
+}
+const dgEl = document.createElement('section'); dgEl.id = 'dgm'; dgEl.hidden = true; $('#app').append(dgEl);
+const dq = s => dgEl.querySelector(s);
+function dgOpen(){
+  dgEl.innerHTML = `<div class="am"><i></i><i></i></div><header><div><b class="rn"></b><span class="cn"></span></div><div class="ds"></div></header>
+    <div class="cd"><div class="gw"><i></i><i></i></div><div class="bx"><div class="pn a"><img alt=""><u></u></div><div class="pn b"><img alt=""><u></u></div><i class="ln"></i><div class="kn"><em>VS</em><span class="eq"><i></i><i></i><i></i></span></div></div><div class="ok2">${ic('check')}</div></div>
+    <div class="nm"><b></b><small class="one"></small><span class="sr"></span><b></b><small class="one"></small><span class="sr"></span></div>
+    <div class="wv"><canvas></canvas><p><span></span><span></span></p></div>
+    <div class="bs">${[0, 1].map(n => `<button data-n="${n}"><svg class="rg" viewBox="0 0 80 80"><circle cx="40" cy="40" r="37.5"/></svg>${icf('play')}${icf('pause')}</button>`).join('')}<p>꾹 누르면 선택</p></div>
+    <footer><button data-x="quit">그만두기</button><button data-x="pass">둘 다 패스</button></footer>`;
+  dgEl.className = ''; dgEl.hidden = false; $('#app').classList.add('dg-open');
+  const st = getComputedStyle(document.documentElement), px = v => parseFloat(st.getPropertyValue(v)) || 0, W = Math.round(Math.min(innerWidth - 32, (innerHeight - px('--st') - px('--sb') - 432) / .8));
+  dig.W = W; dig.H = Math.round(W * .8); dgEl.style.setProperty('--W', W + 'px'); dgEl.style.setProperty('--H', dig.H + 'px');
+  if (!calmly.matches) dgEl.animate([{opacity: 0, transform: 'translate3d(0,26px,0)'}, {opacity: 1, transform: 'none'}], {duration: 300, easing: OUT});
+  dgEl.querySelectorAll('.bs button').forEach(dgHold);
+}
+function dgClose(){
+  const d = dig; dgStopMove(); clearInterval(dgT); dig = null; $('#app').classList.remove('dg-open'); if (lastState?.trial || d?.want != null){ dgLeft = Date.now(); cmd('tryEnd'); } else if (lastState) SA_state(lastState);
+  const end = () => { if (!dig){ dgEl.hidden = true; dgEl.innerHTML = ''; } }; if (calmly.matches || document.hidden) end(); else dgEl.animate([{opacity: 1, transform: 'none'}, {opacity: 0, transform: 'translate3d(0,26px,0)'}], {duration: 200, easing: 'ease-in'}).finished.then(end, end);
+  if (here().v.startsWith('dig')){ const y = scrollY; render(); scrollTo(0, y); }
+}
+const dgPair = d => d.kind === 'tour' ? [d.round[d.m * 2], d.round[d.m * 2 + 1]] : d.ahead?.pair;
+const dgPeaks = new Map();
+async function dgPeak(k){ if (dgPeaks.has(k)) return; dgPeaks.set(k, null); try{ const r = await fetch('/pc/wave?k=' + encodeURIComponent(k)), j = r.ok && await r.json(); if (!j?.p?.length) return; const N = 56, o = []; for (let i = 0; i < N; i++) o.push(Math.max(...j.p.slice(Math.floor(i * j.p.length / N), Math.max(Math.floor(i * j.p.length / N) + 1, Math.floor((i + 1) * j.p.length / N)))) / 99); const lo = [...o].sort((a, b) => a - b)[4], sp = Math.max(.06, 1 - lo); dgPeaks.set(k, o.map(v => Math.max(.12, .3 + .7 * (v - lo) / sp))); dgWave(true); }catch{} }
+// the covers of the pair after this one are read meanwhile, so it comes in at once
+function dgReady(ks){ for (const k of ks || []){ const u = coverUrl(tracks.get(k).a); new Image().src = u; ambLook(u); if (!dgOff()) dgPeak(k); } }
+function dgNext(first){
+  const d = dig, p = dgPair(d); if (!p) return dgFinish();
+  d.pair = p; d.pos = {}; d.lead = d.want = null; if (d.kind === 'tie'){ d.pairStar = d.ahead.v; d.ahead = tieDraw(d); }
+  const half = d.kind === 'tour' ? d.round.length / 2 : 0, rn = d.kind === 'tour' ? roundName(d.round.length) : dgStar(d.pairStar), was = dq('.rn').textContent;
+  dq('.rn').textContent = rn; dq('.rn').classList.toggle('st', !half); dq('.cn').textContent = half ? `${d.m + 1} / ${half}판` : `${d.n + 1}판째`; dq('.ds').innerHTML = Array.from({length: half}, (_, n) => `<i class="${n < d.m ? 'd' : n === d.m ? 'c' : ''}"></i>`).join('');
+  if (was && was !== rn && half && !calmly.matches) dq('.rn').animate([{transform: 'scale(1.35)', opacity: 0}, {transform: 'none', opacity: 1}], {duration: 460, easing: OUT});
+  const nm = [...dq('.nm').children];
+  p.forEach((k, n) => { const t = tracks.get(k), u = coverUrl(t.a), im = dq(n ? '.b img' : '.a img'); im.src = u; im.style.visibility = ''; im.onerror = () => { im.style.visibility = 'hidden'; };
+    nm[n * 3].textContent = t.t; nm[n * 3 + 1].textContent = [t.ar, t.a.l ? '' : t.a.t].filter(Boolean)[0] || ''; nm[n * 3 + 2].innerHTML = d.kind === 'tour' && rating(k) ? starHtml(rating(k), 's-dg') : ''; dgEl.querySelectorAll('.bs button')[n].setAttribute('aria-label', t.t + ' 재생. 꾹 누르면 선택');
+    dgEl.style.setProperty('--c' + n, n ? '#FF9AAE' : '#9FB4FF'); ambLook(u).then(L => { if (L && dig === d && d.pair === p) { dgEl.style.setProperty('--c' + n, L.classic.acc); dgWave(true); } }); if (!dgOff()) dgPeak(k); });
+  // a long name takes two lines, then smaller letters, then a third line
+  for (const b of [nm[0], nm[3]]){ b.style.fontSize = ''; b.classList.remove('l3'); let f = parseFloat(getComputedStyle(b).fontSize); const min = f * .78; while (b.scrollHeight > b.clientHeight + 2 && f > min){ f -= .5; b.style.fontSize = f + 'px'; } b.classList.toggle('l3', b.scrollHeight > b.clientHeight + 2); }
+  dgEl.classList.toggle('new', !pref('digHeld', 0)); dgEl.classList.remove('won', 'swap', 'k0', 'k1'); dgStopMove(); dgPut(d.W / 2); dgPaint();
+  if (!calmly.matches){ const o = {duration: 440, easing: 'cubic-bezier(.2,.9,.25,1)', delay: first ? 90 : 0, fill: 'backwards'}; ['.a', '.b'].forEach((s, n) => dq(s).animate([{translate: (n ? 1 : -1) * d.W / 2 + 'px 0'}, {translate: '0 0'}], o)); dq('.ln').animate([{opacity: 0}, {opacity: 0, offset: .7}, {opacity: 1}], o); dq('.kn em').parentElement.animate([{scale: .2, opacity: 0}, {scale: 1, opacity: 1}], {duration: 300, delay: (first ? 90 : 0) + 300, easing: 'cubic-bezier(.3,1.7,.5,1)', fill: 'backwards'}); }
+  d.busy = false; const nx = d.kind === 'tour' ? d.round.slice(d.m * 2 + 2, d.m * 2 + 4) : d.ahead?.pair; setTimeout(() => { if (dig === d) dgReady(nx?.length === 2 ? nx : d.next.slice(0, 2)); }, 700);
+  clearInterval(dgT); dgT = setInterval(dgWave, 250);
+}
+let dgT = 0, dgMv = null, dgM = 0;
+/* the edge lies at m (0 … W). Both sides are as wide as the card and are only shifted, never made narrower, so the phone has nothing to draw anew while it moves. */
+function dgLook(m, G = dig){ const {W, H} = G, im = (x, w) => `translate3d(${x - H / 2}px,0,0) scale(${Math.max(1, w / H)})`;
+  return {a: {transform: `translate3d(${m - W}px,0,0)`}, ai: {transform: im(W - m / 2, m)}, b: {transform: `translate3d(${m}px,0,0)`}, bi: {transform: im((W - m) / 2, W - m)}, l: {transform: `translate3d(${m}px,0,0)`}}; }
+const dgParts = () => [['.a', 'a'], ['.a img', 'ai'], ['.b', 'b'], ['.b img', 'bi'], ['.ln', 'l'], ['.kn', 'l']].map(([s, k]) => [dq(s), k]);
+function dgPut(m){ dgM = m; const l = dgLook(m); for (const [e, k] of dgParts()) if (e) e.style.transform = l[k].transform; }
+function dgStopMove(){ const v = dgMv; dgMv = null; if (!v) return; const u = cl01((performance.now() - v.t0) / v.ms); if (dig && dq('.bx')) dgPut(lerp(v.from, v.to, v.ease(u))); v.an.forEach(a => a.cancel()); }
+function dgMove(to, ms, ease, then){
+  if (dgMv?.to === to){ if (then) dgMv.then = then; return; } dgStopMove(); const from = dgM, done = () => { if (dgMv !== v) return; dgStopMove(); dgPut(to); v.then?.(); };
+  if (calmly.matches || Math.abs(from - to) < 1){ dgPut(to); return then?.(); }
+  const fr = Array.from({length: 21}, (_, i) => dgLook(lerp(from, to, ease(i / 20)))), v = dgMv = {from, to, ms, ease, then, t0: performance.now(), an: dgParts().map(([e, k]) => e.animate(fr.map(f => f[k]), {duration: ms, fill: 'both'}))};
+  v.an[0].finished.then(done).catch(() => {});
+}
+const dgOut = u => 1 - Math.pow(1 - u, 3.6), dgPush = u => u < .5 ? 2 * u * u : 1 - Math.pow(2 - 2 * u, 2) / 2;
+const dgRest = () => dig.W * (dig.lead === 0 ? .8 : dig.lead === 1 ? .2 : .5);
+// which of the two sounds; for a moment after a tap the phone may still speak of the other one
+function dgOn(n){ const d = dig, s = lastState, mine = s?.trial && s.item?.k === d.pair[n]; return d.want === n && !mine ? true : mine && d.want !== 1 - n && !!(s.playing || s.buffering); }
+function dgPaint(){
+  const d = dig; if (!d || d.stage !== 'match' || !d.pair) return; if (d.want != null && lastState?.trial && lastState.item?.k === d.pair[d.want]) d.want = null;
+  const on = [dgOn(0), dgOn(1)]; dgEl.classList.toggle('p0', d.lead === 0); dgEl.classList.toggle('p1', d.lead === 1); dgEl.classList.toggle('run', on[0] || on[1]);
+  dgEl.querySelectorAll('.bs button').forEach((b, n) => b.classList.toggle('on', on[n])); dgWave(true);
+}
+let dgKey = '';
+const dgAt = k => lastState?.trial && lastState.item?.k === k ? posNow() : dig.pos[k] || 0;
+function dgWave(now){
+  const d = dig, cv = dq('.wv canvas'); if (!d?.pair || !cv || d.stage !== 'match') return; const k = d.pair[d.lead ?? 0], s = lastState, mine = d.lead != null && s?.trial && s.item?.k === k, dur = mine && s.dur ? s.dur / 1000 : tracks.get(k)?.dur || 0, at = d.lead == null ? 0 : d.drag ?? dgAt(k);
+  const [p1, p2] = dq('.wv p').children, er = mine && s.err; dq('.wv p').classList.toggle('bad', !!er); p1.textContent = er || (d.lead == null ? '' : mine && s.buffering ? '불러오는 중…' : fmt(at)); p2.textContent = er || d.lead == null ? '' : fmt(dur);
+  const w = cv.clientWidth, h = cv.clientHeight, f = dur ? at / dur : 0, pk = dgPeaks.get(k), key = [k, w, Math.round(f * w), !!pk, d.lead].join(); if (!w || !now && key === dgKey) return; dgKey = key;
+  const r = Math.min(3, devicePixelRatio || 1); if (cv.width !== Math.round(w * r)){ cv.width = Math.round(w * r); cv.height = Math.round(h * r); } const g = cv.getContext('2d'), N = 56, st = w / N, bw = st * .58, acc = getComputedStyle(dgEl).getPropertyValue('--c' + (d.lead ?? 0)); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
+  for (let i = 0; i < N; i++){ const H = h * (pk ? pk[i] : .22), x = i * st + (st - bw) / 2, on = (i + .5) / N <= f; g.fillStyle = on ? acc : 'rgba(255,255,255,.24)'; g.beginPath(); g.roundRect ? g.roundRect(x, (h - H) / 2, bw, H, bw / 2) : g.rect(x, (h - H) / 2, bw, H); g.fill(); }
+}
+function dgPlay(n){
+  const d = dig, k = d.pair[n], s = lastState; if (d.busy) return;
+  if (s?.trial && s.item?.k === k && d.want == null){ cmd('toggle'); d.lead = n; } else {
+    const o = d.pair[1 - n]; if (s?.trial && s.item?.k === o) d.pos[o] = posNow();   // each song goes on from where it was left
+    d.want = d.lead = n; cmd('try', JSON.stringify({item: itemOf(tracks.get(k)), at: Math.round((d.pos[k] || 0) * 1000), other: itemOf(tracks.get(o))})); }
+  dgMove(dgRest(), 480, dgOut); dgPaint();
+}
+function dgPick(n, pass){
+  const d = dig; if (!d || d.busy) return; d.busy = true; if (!pass) setPref('digHeld', 1); navigator.vibrate?.(14);
+  if (lastState?.trial && (lastState.playing || lastState.buffering) || d.want != null) cmd('pause'); d.want = null;
+  const w = d.pair[n], l = d.pair[1 - n], go = () => { dgEl.classList.add('won', 'swap'); setTimeout(() => { if (dig !== d) return;
+    if (d.kind === 'tour'){ d.next.push(w); d.m++; if (d.m * 2 >= d.round.length){ if (d.next.length === 1) return dgWin(w); d.round = d.next; d.next = []; d.m = 0; } }
+    dgNext(); }, calmly.matches ? 250 : 480); };
+  if (d.kind === 'tie'){ const ks = ratedKeys(false), iw = ks.indexOf(w), il = ks.indexOf(l); if (iw > il && il >= 0) op({t: 'order', k: w, ref: l}); d.played.add(d.pairStar); d.touched.add(w); d.touched.add(l); d.n++; }
+  dgEl.classList.remove('k0', 'k1'); dgEl.classList.add('k' + n); dgMove(n ? 0 : d.W, 420, dgPush, go);
+}
+function dgPass(){
+  const d = dig; if (!d || d.busy) return; if (d.kind === 'tour') return dgPick(Math.random() < .5 ? 0 : 1, true);
+  d.busy = true; if (lastState?.trial && lastState.playing || d.want != null) cmd('pause'); dgEl.classList.add('swap'); setTimeout(() => { if (dig === d) dgNext(); }, 180);
+}
+function dgQuit(){ const d = dig; if (!d) return; if (d.kind === 'tie' && d.n) dgFinish(); else dgClose(); }
+let dgAsk = 0;
+function dgBack(){ if (dig.stage !== 'match' || Date.now() - dgAsk < 2500){ dig.stage === 'match' ? dgQuit() : dgClose(); return true; } dgAsk = Date.now(); toast('한 번 더 누르면 그만둬요', 2300); return true; }
+// tap plays; holding pushes the edge all the way, and letting go before that brings it back
+function dgHold(b){
+  const n = +b.dataset.n; let t1 = 0, t2 = 0, id = null, held = false; b.oncontextmenu = e => e.preventDefault();
+  const end = () => { clearTimeout(t1); clearTimeout(t2); b.classList.remove('hd'); id = null; if (held && dig && !dig.busy){ dgEl.classList.remove('k0', 'k1'); dgMove(dgRest(), 320, dgOut); } };
+  b.addEventListener('pointerdown', e => { if (!dig || dig.busy || id != null || dgEl.querySelector('.bs .hd')) return; id = e.pointerId; held = false; try{ b.setPointerCapture(id); }catch{}
+    t1 = setTimeout(() => { if (!dig || dig.busy) return; held = true; b.classList.add('hd'); dgEl.classList.add('k' + n); dgMove(n ? 0 : dig.W, 620, dgPush); }, 170); t2 = setTimeout(() => { const ok = held; end2(); if (ok) dgPick(n); }, 800); });
+  const end2 = () => { clearTimeout(t1); clearTimeout(t2); b.classList.remove('hd'); id = null; held = false; };
+  b.addEventListener('pointerup', e => { if (e.pointerId !== id) return; const tap = !held; end(); if (tap && dig) dgPlay(n); });
+  b.addEventListener('pointercancel', e => { if (e.pointerId === id) end(); });
+}
+dgEl.addEventListener('pointerdown', e => { const w = e.target.closest('.wv'), d = dig; if (!w || !d || d.lead == null || d.busy || !e.isPrimary) return; const k = d.pair[d.lead], r = w.getBoundingClientRect(), dur = tracks.get(k)?.dur || 0, at = ev => { d.drag = cl01((ev.clientX - r.left) / r.width) * dur; dgWave(true); }; if (!dur) return; w.setPointerCapture(e.pointerId); at(e);
+  const up = ev => { w.removeEventListener('pointermove', at); w.removeEventListener('pointerup', up); w.removeEventListener('pointercancel', up); const p = d.drag; d.drag = null; if (ev.type === 'pointerup' && dig === d && d.pair[d.lead] === k){ if (lastState?.trial && lastState.item?.k === k){ cmd('seek', String(Math.round(p * 1000))); lastState.at = p * 1000; stateAt = performance.now(); } else d.pos[k] = p; } dgWave(true); };
+  w.addEventListener('pointermove', at); w.addEventListener('pointerup', up); w.addEventListener('pointercancel', up); });
+dgEl.addEventListener('click', e => { const x = e.target.closest('[data-x]')?.dataset.x, d = dig; if (!x || !d) return; e.stopPropagation();
+  if (x === 'quit') dgQuit(); else if (x === 'pass') dgPass(); else if (x === 'close') dgClose();
+  else if (x === 'again'){ dgClose(); digStart(); }
+  else if (x === 'play'){ const t = tracks.get(d.winner), l = songsOf(t.a); dgClose(); playList(l, Math.max(0, l.indexOf(t))); }
+  else if (x === 'rank'){ dgClose(); go({v: 'rank', n: 2}); } });
+
+function dgEnd(d, stage, html){ clearInterval(dgT); dgStopMove(); d.stage = stage; if (lastState?.trial){ dgLeft = Date.now(); cmd('tryEnd'); } dgEl.className = stage; dgEl.innerHTML = html; if (!calmly.matches) [...dgEl.children].forEach((c, n) => c.animate([{opacity: 0, transform: 'translate3d(0,18px,0)'}, {opacity: 1, transform: 'none'}], {duration: 380, delay: n * 60, easing: OUT, fill: 'backwards'})); }
+function dgWin(k){
+  const d = dig, t = tracks.get(k); d.winner = k; op({t: 'digWin', k, size: d.first, title: t.t, artist: t.ar || ''});
+  dgEnd(d, 'win', `<div class="w1"><em>우승</em>${cvBig(t.a)}<b>${esc(t.t)}</b><span class="one">${esc([t.ar, t.a.l ? '' : t.a.t].filter(Boolean).join(' · '))}</span><small>${roundName(d.first)}에서 ${d.first - 1}판 끝에 올라왔어요</small></div><div class="w2"><button class="p" data-x="play">${icf('play')}재생</button><button data-x="again">한 번 더</button><button data-x="close">닫기</button></div>`);
+}
+function dgFinish(){
+  const d = dig; if (d.kind !== 'tie' || !d.n) return dgClose(); const g = tieGroups(true); let moved = 0;
+  const parts = [...d.played].sort((a, b) => b - a).map(v => { const now = g.get(v) || [], was = d.before.get(v) || [], rows = now.map((k, r) => { const b = was.indexOf(k), mv = b < 0 ? 0 : b - r; if (mv) moved++; return {k, r, mv}; }), show = rows.length <= 30 ? rows : rows.filter((x, r) => x.mv || d.touched.has(x.k) || r < 3).slice(0, 80);
+    return `<h4>${dgStar(v)}</h4>${show.map(({k, r, mv}) => { const t = tracks.get(k); return `<div class="${mv > 0 ? 'up' : ''}"><i>${r + 1}</i>${cvHtml(t.a)}<p><b class="one">${esc(t.t)}</b><span class="one">${esc(t.ar || t.a.t)}</span></p>${mv ? `<em>${mv > 0 ? '▲' : '▼'} ${Math.abs(mv)}</em>` : ''}</div>`; }).join('')}${show.length < rows.length ? `<small>나머지 ${rows.length - show.length}곡은 접어 뒀어요</small>` : ''}`; }).join('');
+  dgEnd(d, 'result', `<div class="r1"><h2>${moved ? '순위가 이렇게 바뀌었어요' : '타이브레이크를 마쳤어요'}</h2><p>${d.n}판을 골랐고, 자리가 바뀐 곡은 ${moved}곡이에요.${dgOff() ? ' PC에 연결되면 곡 별점 순위에 저장돼요.' : ' 곡 별점 순위에 저장됐어요.'}</p></div><div class="r2">${parts}</div><div class="w2"><button class="p" data-x="rank">순위 보기</button><button data-x="again">한 번 더</button><button data-x="close">닫기</button></div>`);
 }
 
 /* ---------- downloads ---------- */
@@ -1813,6 +2095,7 @@ const ACTS = {
   shuffleList: () => { const l = lib.lists.find(x => x.id === here().id); if (l) playMixed(l.items.map(k => tracks.get(k)).filter(Boolean)); },
   newList: () => newList([]),
   queue: () => queueSheet(),
+  dig: () => go({v: 'dig'}),
   closeSheet: () => closeSheet(),
   closeNp: () => closeNp(),
   npAlbum: () => { const it = lastState?.item; if (it && albumsByKey.get(it.ak)){ closeNp(); go({v: 'album', k: it.ak}); } },
@@ -1862,6 +2145,7 @@ document.addEventListener('click', e => {
   if (t.closest('[data-mvdone]')) return setMoving('');
   if (sel && t.closest('#view')){ const x = t.closest('.row[data-play],.tr[data-play]'); if (x && !t.closest('.grip')) tapSel(x.dataset.play); if (!t.closest('.per,.rkt')) return; }
   const mr = moving === 'page' && t.closest('.mv [data-mv]'); if (mr) return;
+  const dg = t.closest('[data-dg]'); if (dg) return digTap(dg.dataset.dg, dg);
   const act = t.closest('[data-act]'); if (act){ const a = act.dataset.act; if (a.startsWith('tab:')) return goTab(a.slice(4)); ACTS[a]?.(); return; }
   const pk = t.closest('[data-pick]'); if (pk){ const [k, side] = pk.dataset.pick.split('|'); syncPick[k] = side; conflictSheet(); return; }
   const sp = t.closest('[data-setp]'); if (sp) return go({v: 'setp', p: sp.dataset.setp});

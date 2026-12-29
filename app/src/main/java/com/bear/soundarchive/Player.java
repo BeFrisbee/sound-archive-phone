@@ -149,6 +149,8 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			case "remove": try { remove(Integer.parseInt(arg)); } catch (Exception ignored) {} break;
 			case "clear": clearLine(); break;
 			case "move": try { String[] p = arg.split(","); move(Integer.parseInt(p[0]), Integer.parseInt(p[1])); } catch (Exception ignored) {} break;
+			case "try": tryOut(arg); break;
+			case "tryEnd": tryEnd(); break;
 			case "close": stopAll(); break;
 			case "state": state(); break;
 			case "wake": wake(arg); break;
@@ -175,14 +177,30 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	void restLater(long ms) { h.removeCallbacks(rest); if (foreground) h.postDelayed(rest, ms); }
 
 	// ---- what plays ----
-	JSONObject cur() { return now != null ? now : own(); }
+	JSONObject cur() { return trial != null ? trial : now != null ? now : own(); }
 	JSONObject own() { return pos >= 0 && pos < order.size() ? items.optJSONObject(order.get(pos)) : null; }
 	String curKey() { JSONObject c = cur(); return c == null ? null : c.optString("k"); }
+
+	/* A match of 디깅: one song by itself. What was playing stays as it is, with its place, and comes back when the match is over. */
+	JSONObject trial, rival;   // rival: the other song of the match, fetched ahead
+	String place() { return trial != null ? "ptt" : "pt"; }
+	void tryOut(String json) {
+		try {
+			JSONObject o = new JSONObject(json), it = o.optJSONObject("item"); if (it == null) return;
+			if (trial == null) savePlace();
+			trial = it; rival = o.optJSONObject("other"); errors = 0; load(Math.max(0, o.optInt("at")), true);
+		} catch (Exception ignored) {}
+	}
+	void tryEnd() {
+		if (trial == null) return;
+		pauseNow(); trial = rival = null; load(lastPos(), false);
+		if (cur() == null) { h.removeCallbacks(rest); if (foreground) { stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; } ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(NOTE); }
+	}
 
 	void takeQueue() {
 		if (pendingQueue == null) return;
 		try { items = new JSONArray(pendingQueue); } catch (Exception e) { items = new JSONArray(); }
-		pendingQueue = null; now = null;
+		pendingQueue = null; now = null; trial = rival = null;
 		order = new ArrayList<>(); for (int k = 0; k < items.length(); k++) order.add(k);
 		int start = Math.max(0, Math.min(items.length() - 1, pendingIndex));
 		if (shuffle) shuffleFrom(start); else pos = start;
@@ -239,7 +257,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		for (int n = 0; n < line.size(); n++) heard(line.get(n), n <= p);
 		errors = 0; play(line.get(p));
 	}
-	void play(JSONObject o) { now = o; heard(o, true); queueVer++; save(); load(0, true); }
+	void play(JSONObject o) { trial = rival = null; now = o; heard(o, true); queueVer++; save(); load(0, true); }
 
 	// ---- playing ----
 	void load(int startMs, boolean play) {
@@ -247,7 +265,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		release();
 		JSONObject c = cur();
 		error = ""; counted = false; listened = 0; lastMs = -1; paceFrom = 0; loadedTo = 0; seekTo = Math.max(0, startMs);
-		prefs().edit().putInt("pt", seekTo).apply();   // the place belongs to this song, not to the one before
+		prefs().edit().putInt(place(), seekTo).apply();   // the place belongs to this song, not to the one before
 		if (c == null) { hold(); state(); return; }
 		String k = c.optString("k"); if (!trying) { tries = 0; heard = false; } trying = false;
 		try {
@@ -321,6 +339,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		if (m != mp) return;
 		tick();
 		if (nxt != null && nxtReady && playing && nxtItem == nextItem()) { takeNext(0); return; }
+		if (trial != null) { load(0, false); return; }   // heard to its end: it waits at its start
 		if ("one".equals(repeat)) { errors = 0; load(0, true); return; }
 		next(false);
 	}
@@ -335,16 +354,16 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		int most = heard ? AGAIN.length : what == SLOW ? 0 : 1;
 		if (!local && App.configured(this) && (playing || wantPlay) && tries < most) {
 			int wait = AGAIN[tries]; tries += what == SLOW ? 2 : 1;
-			release(); seekTo = at; prefs().edit().putInt("pt", at).apply();
+			release(); seekTo = at; prefs().edit().putInt(place(), at).apply();
 			buffering = true; wantPlay = true; goForeground(); state(); h.postDelayed(again, wait); return true;
 		}
 		error = local ? "이 파일을 재생하지 못했어요" : "PC에서 곡을 받아 오지 못했어요. PC가 켜져 있는지 확인해 주세요.";
 		boolean wanted = playing || wantPlay;
 		playing = false; buffering = false; wantPlay = false; release(); seekTo = at;
-		prefs().edit().putInt("pt", at).apply();
+		prefs().edit().putInt(place(), at).apply();
 		state(); note();
 		// a broken file on the phone is skipped, but not endlessly; when the PC is away every song would fail, so it waits here
-		if (local && wanted && ++errors < 3 && (order.size() > 1 || waiting() != null || now != null && own() != null)) h.postDelayed(skip, 1200);
+		if (local && wanted && ++errors < 3 && trial == null && (order.size() > 1 || waiting() != null || now != null && own() != null)) h.postDelayed(skip, 1200);
 		else restLater(REST);
 		return true;
 	}
@@ -407,6 +426,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	}
 
 	void next(boolean byHand) {
+		if (trial != null) return;
 		JSONObject w = waiting(); if (w != null) { play(w); return; }
 		if (order.isEmpty()) {   // only the queue is there: round again, or stop
 			if (line.isEmpty()) { if (now != null) { load(0, byHand); } return; }
@@ -425,6 +445,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 
 	/** Before a song of the queue comes the queue song before it, or the song it came after. */
 	JSONObject before() {
+		if (trial != null) return null;
 		if (now == null) return pos > 0 ? itemAt(pos - 1) : null;
 		int i = line.indexOf(now); return i > 0 && heard(line.get(i - 1)) ? line.get(i - 1) : own();
 	}
@@ -439,11 +460,11 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	void seek(int ms) {
 		endFade(); h.removeCallbacks(cross);
 		if (mp != null && prepared) { mp.seekTo(Math.max(0, ms)); lastMs = -1; paceFrom = 0; }
-		else { seekTo = Math.max(0, ms); prefs().edit().putInt("pt", seekTo).apply(); }
+		else { seekTo = Math.max(0, ms); prefs().edit().putInt(place(), seekTo).apply(); }
 		state(); meta();
 	}
 
-	int lastPos() { return prefs().getInt("pt", 0); }
+	int lastPos() { return prefs().getInt(place(), 0); }
 
 	boolean askFocus() {
 		if (focus == null) focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -477,7 +498,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		return "all".equals(repeat) && !shuffle ? 0 : -1;   // shuffle deals a new order at the end, so what comes is not known yet
 	}
 	JSONObject itemAt(int p) { return p < 0 || p >= order.size() ? null : items.optJSONObject(order.get(p)); }
-	JSONObject following() { JSONObject w = waiting(); return w != null ? w : itemAt(nextPos()); }
+	JSONObject following() { if (trial != null) return null; JSONObject w = waiting(); return w != null ? w : itemAt(nextPos()); }
 	JSONObject nextItem() { return "one".equals(repeat) ? null : following(); }
 	boolean gapless() { return prefs().getBoolean("gapless", true); }
 	/** Milliseconds the two songs overlap: songs of one album join without it unless asked, as on the PC. */
@@ -492,7 +513,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 
 	/** Looks at what comes after this song: fetches the next songs, opens the next one when the end is near, and arranges how they join. */
 	void lookAhead() {
-		String now = queueVer + "|" + pos + "|" + repeat + "|" + prefs().getBoolean("ahead", true);
+		String now = curKey() + "|" + queueVer + "|" + pos + "|" + repeat + "|" + prefs().getBoolean("ahead", true);
 		if (!now.equals(looked) || ticks % 15 == 0 || streams && loadedTo >= 95 && !lookedFull) { lookedFull = streams && loadedTo >= 95; fetchAhead(); looked = playing ? now : ""; }   // looks at files, so not every second
 		JSONObject to = nextItem(); boolean may = mp != null && prepared && playing && to != null && to != nxtBad && (gapless() || lead(to) > 0);
 		if (nxt != null && (!may || to != nxtItem)) dropNext();
@@ -525,7 +546,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		if (line.contains(nxtItem)) { now = nxtItem; heard(now, true); queueVer++; } else { int np = nextPos(); if (now != null) { now = null; queueVer++; } pos = np; }
 		mp = nxt; fromAhead = nxtAhead; streams = nxtStreams; tries = 0; heard = true; nxt = null; nxtItem = null; nxtReady = false; linked = false;
 		error = ""; counted = false; listened = 0; lastMs = -1; paceFrom = 0; loadedTo = 0; seekTo = 0; errors = 0; prepared = true; playing = true; buffering = false; wantPlay = false;
-		prefs().edit().putInt("pt", 0).apply();
+		prefs().edit().putInt(place(), 0).apply();
 		try {
 			if (fade > 0) { before.setNextMediaPlayer(null); mp.setVolume(0f, 0f); old = before; fadeMs = fade; } else mp.setVolume(duck, duck);
 			mp.start();   // already sounding when the two were joined; this also takes the wake lock
@@ -561,6 +582,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		if (prefs().getBoolean("ahead", true) && !"one".equals(repeat)) {
 			int n = App.metered(this) ? 1 : 2;
 			List<JSONObject> come = new ArrayList<>();
+			if (trial != null) { n = 0; come.add(rival); }
 			for (JSONObject o : line) if (come.size() < n && !heard(o) && o != now) come.add(o);
 			for (int d = 1, p = pos + 1; come.size() < n && d < order.size() + (now == null ? 0 : 1); d++, p++) {
 				if (p >= order.size()) { if (!"all".equals(repeat) || shuffle) break; p = 0; }
@@ -569,6 +591,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			for (JSONObject o : come) { String k = o == null ? "" : o.optString("k"); if (!k.isEmpty() && !App.music(k).isFile() && !next.contains(k)) next.add(k); }
 		}
 		if (curKey() != null) keep.add(curKey()); if (before() != null) keep.add(before().optString("k"));
+		if (trial != null) { JSONObject was = now != null ? now : own(); if (was != null) keep.add(was.optString("k")); if (rival != null) keep.add(rival.optString("k")); }
 		next.removeAll(keep.subList(0, Math.min(1, keep.size())));   // the song that is playing is on its way already
 		ahead.want(App.net(this), next, keep);
 	}
@@ -614,7 +637,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		JSONObject s = new JSONObject();
 		try {
 			JSONObject c = cur();
-			s.put("item", c == null ? JSONObject.NULL : c);
+			s.put("item", c == null ? JSONObject.NULL : c); s.put("trial", trial != null);
 			int left = 0; for (JSONObject o : line) if (!heard(o) && o != now) left++;
 			s.put("pos", line.indexOf(now)); s.put("n", line.size()); s.put("nl", left); s.put("qv", queueVer);   // of the queue
 			JSONObject a = following(), b = before(); s.put("nx", a == null ? JSONObject.NULL : a); s.put("pv", b == null ? JSONObject.NULL : b);
@@ -747,8 +770,8 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	}
 	void savePlace() {
 		SharedPreferences.Editor e = prefs().edit().putInt("pp", pos).putBoolean("psh", shuffle).putString("prep", repeat);
-		if (mp != null && prepared) try { e.putInt("pt", mp.getCurrentPosition()); } catch (Exception ignored) {}
-		else if (cur() == null) e.putInt("pt", 0);
+		if (mp != null && prepared) try { e.putInt(place(), mp.getCurrentPosition()); } catch (Exception ignored) {}
+		else if (cur() == null) e.putInt(place(), 0);
 		e.apply();
 	}
 	/** {items, order} as last saved; older versions kept them with the settings. */
