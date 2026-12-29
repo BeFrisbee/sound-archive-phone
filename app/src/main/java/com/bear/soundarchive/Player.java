@@ -151,6 +151,8 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 			case "move": try { String[] p = arg.split(","); move(Integer.parseInt(p[0]), Integer.parseInt(p[1])); } catch (Exception ignored) {} break;
 			case "try": tryOut(arg); break;
 			case "tryEnd": tryEnd(); break;
+			case "box": boxPlay(arg); break;
+			case "boxEnd": boxEnd(); break;
 			case "close": stopAll(); break;
 			case "state": state(); break;
 			case "wake": wake(arg); break;
@@ -183,11 +185,40 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 
 	/* A match of 디깅: one song by itself. What was playing stays as it is, with its place, and comes back when the match is over. */
 	JSONObject trial, rival;   // rival: the other song of the match, fetched ahead
-	String place() { return trial != null ? "ptt" : "pt"; }
+	String place() { return box ? "ptb" : trial != null ? "ptt" : "pt"; }
+
+	/* 서랍: its songs play in place of everything else, and nothing of them is kept or counted, nor named outside the app.
+	   What was playing is put aside whole and comes back, standing still, when 서랍 is left. */
+	boolean box; JSONArray wasItems; List<Integer> wasOrder; List<JSONObject> wasLine; JSONObject wasNow; int wasPos; boolean wasShuffle; String wasRepeat;
+	void boxPlay(String json) {
+		try {
+			JSONObject o = new JSONObject(json); JSONArray l = o.getJSONArray("items"); if (l.length() == 0) return;
+			if (trial != null) { pauseNow(); trial = rival = null; }
+			if (!box) {
+				pauseNow(); save(); release(); wasItems = items; wasOrder = order; wasLine = line; wasNow = now; wasPos = pos; wasShuffle = shuffle; wasRepeat = repeat;
+				box = true; line = new java.util.concurrent.CopyOnWriteArrayList<>(); now = null; shuffle = false;
+			}
+			items = l; order = new ArrayList<>(); for (int k = 0; k < l.length(); k++) order.add(k);
+			pos = Math.max(0, Math.min(l.length() - 1, o.optInt("index"))); repeat = o.optString("repeat", "off");
+			queueVer++; errors = 0; load(o.optInt("at"), true);
+		} catch (Exception ignored) {}
+	}
+	/** Back to what was there before, without starting it. */
+	boolean unbox() {
+		if (!box) return false; pauseNow(); release(); art = null; artFor = null;
+		items = wasItems; order = wasOrder; line = wasLine; now = wasNow; pos = wasPos; shuffle = wasShuffle; repeat = wasRepeat; wasItems = null; wasOrder = null; wasLine = null; wasNow = null;
+		box = false; queueVer++; keptVer = queueVer; show(); return true;
+	}
+	void boxEnd() {
+		if (!unbox()) return; load(lastPos(), false);
+		if (cur() == null) { h.removeCallbacks(rest); if (foreground) { stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; } ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(NOTE); }
+	}
+	/** What the lock screen, the notification, the widget and a car may show of the song. */
+	JSONObject open(JSONObject c) { if (c == null || !box) return c; try { return new JSONObject().put("k", "").put("t", "재생 중").put("ar", "").put("al", "").put("ak", "").put("cv", "").put("d", c.optInt("d")); } catch (Exception e) { return null; } }
 	void tryOut(String json) {
 		try {
 			JSONObject o = new JSONObject(json), it = o.optJSONObject("item"); if (it == null) return;
-			if (trial == null) savePlace();
+			unbox(); if (trial == null) savePlace();
 			trial = it; rival = o.optJSONObject("other"); errors = 0; load(Math.max(0, o.optInt("at")), true);
 		} catch (Exception ignored) {}
 	}
@@ -199,6 +230,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 
 	void takeQueue() {
 		if (pendingQueue == null) return;
+		unbox();
 		try { items = new JSONArray(pendingQueue); } catch (Exception e) { items = new JSONArray(); }
 		pendingQueue = null; now = null; trial = rival = null;
 		order = new ArrayList<>(); for (int k = 0; k < items.length(); k++) order.add(k);
@@ -234,6 +266,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	void add(String json, boolean next) {
 		try {
 			JSONArray add = new JSONArray(json); if (add.length() == 0) return;
+			if (box) boxEnd();
 			int at = line.size(), w = line.indexOf(waiting());
 			if (next) at = line.indexOf(now) >= 0 ? line.indexOf(now) + 1 : w >= 0 ? w : at;   // in front of those that wait
 			boolean many = add.length() > 1; String k = now == null ? curKey() : null;
@@ -608,7 +641,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		if (lag < Hitch.LEAST || lag > 5000 || clock - paceFrom < 3000) { lagSeen = 0; if (lag < 0 || lag > 5000) { paceFrom = clock; paceAt = now; } return; }
 		if (lagSeen == 0) { lagSeen = lag; return; }
 		JSONObject c = cur(); final JSONObject o = new JSONObject();
-		try { o.put("ms", Math.min(lag, lagSeen)).put("t", c == null ? "" : c.optString("t")).put("pos", now).put("src", streams ? "pc" : fromAhead ? "ahead" : "file").put("get", ahead.working()).put("off", !watched).put("end", left() < 32000); } catch (Exception ignored) {}
+		try { o.put("ms", Math.min(lag, lagSeen)).put("t", c == null || box ? "" : c.optString("t")).put("pos", now).put("src", streams ? "pc" : fromAhead ? "ahead" : "file").put("get", ahead.working()).put("off", !watched).put("end", left() < 32000); } catch (Exception ignored) {}
 		App.IO.execute(() -> Hitch.add(Player.this, o)); paceFrom = clock; paceAt = now; lagSeen = 0;
 	}
 	void tick() {
@@ -620,7 +653,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		lastMs = now; ticks++;
 		if (listened > 5) tries = 0;   // going well again
 		if (ticks % 5 == 0) savePlace();
-		if (counted) return;
+		if (counted || box) return;
 		int dur = 0; try { dur = mp.getDuration(); } catch (Exception ignored) {}
 		double need = dur > 0 ? Math.min(30, dur / 2000.0) : 30;
 		if (listened >= need) {
@@ -637,7 +670,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		JSONObject s = new JSONObject();
 		try {
 			JSONObject c = cur();
-			s.put("item", c == null ? JSONObject.NULL : c); s.put("trial", trial != null);
+			s.put("item", c == null ? JSONObject.NULL : c); s.put("trial", trial != null); s.put("box", box);
 			int left = 0; for (JSONObject o : line) if (!heard(o) && o != now) left++;
 			s.put("pos", line.indexOf(now)); s.put("n", line.size()); s.put("nl", left); s.put("qv", queueVer);   // of the queue
 			JSONObject a = following(), b = before(); s.put("nx", a == null ? JSONObject.NULL : a); s.put("pv", b == null ? JSONObject.NULL : b);
@@ -680,7 +713,8 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 
 	String toldMeta; Bitmap toldArt;
 	void meta() {
-		JSONObject c = cur(); if (c == null) return;
+		JSONObject c = open(cur()); if (c == null) return;
+		if (box) { art = null; artFor = ""; }
 		String ak = c.optString("ak");
 		if (!ak.equals(artFor)) {
 			art = null; artFor = null;   // not here yet: looked for again the next time
@@ -705,7 +739,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		return PendingIntent.getService(this, code, new Intent(this, Player.class).setAction(a), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 	}
 	Notification build() {
-		JSONObject c = cur();
+		JSONObject c = open(cur());
 		Notification.Builder b = new Notification.Builder(this, CH)
 				.setSmallIcon(R.drawable.ic_note)
 				.setContentTitle(c == null ? "사운드 아카이브" : c.optString("t"))
@@ -760,6 +794,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 	JSONArray itemsOf; String itemsText = "[]";   // thousands of songs, the same from one queue song to the next
 	static File queueFile(Context c) { return new File(c.getFilesDir(), "queue.json"); }
 	void save() {
+		if (box) { if (keptVer != queueVer) { keptVer = queueVer; show(); } savePlace(); return; }
 		if (keptVer != queueVer) {
 			keptVer = queueVer; show(); if (itemsOf != items){ itemsText = items.toString(); itemsOf = items; } JSONArray o = new JSONArray(); for (int k : order) o.put(k);
 			final String s; try { s = "{\"items\":" + itemsText + "," + new JSONObject().put("order", o).put("line", new JSONArray(line)).put("now", now == null ? JSONObject.NULL : now).put("at", line.indexOf(now)).toString().substring(1); } catch (Exception e) { return; }
@@ -769,6 +804,7 @@ public class Player extends Service implements MediaPlayer.OnPreparedListener, M
 		savePlace();
 	}
 	void savePlace() {
+		if (box) { if (mp != null && prepared) try { prefs().edit().putInt(place(), mp.getCurrentPosition()).apply(); } catch (Exception ignored) {} return; }
 		SharedPreferences.Editor e = prefs().edit().putInt("pp", pos).putBoolean("psh", shuffle).putString("prep", repeat);
 		if (mp != null && prepared) try { e.putInt(place(), mp.getCurrentPosition()); } catch (Exception ignored) {}
 		else if (cur() == null) e.putInt(place(), 0);

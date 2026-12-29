@@ -39,7 +39,8 @@ public class Widget extends AppWidgetProvider {
 
 	private static synchronized void draw(Context c) {
 		try {
-			JSONObject item = new JSONObject(Player.saved(c)).optJSONObject("item"); File f = item == null ? null : Art.here(c, item);
+			Player on = Player.self; JSONObject item = on != null && on.box ? on.open(on.cur()) : new JSONObject(Player.saved(c)).optJSONObject("item"); File f = item == null ? null : Art.here(c, item);
+			if (item != null && item.optString("k").isEmpty()) f = null;
 			String now = item == null ? "none" : item.optString("k") + "|" + item.optString("t") + "|" + item.optString("ar") + "|" + item.optString("al") + "|" + (f == null ? "" : f.getPath() + f.lastModified());
 			if (now.equals(shown)) return;
 			RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget);
@@ -54,7 +55,7 @@ public class Widget extends AppWidgetProvider {
 				Bitmap b = f == null ? null : round(Art.read(f, PX));
 				if (b != null) v.setImageViewBitmap(R.id.w_cover, b); else v.setImageViewResource(R.id.w_cover, R.mipmap.ic_launcher);
 				v.setOnClickPendingIntent(R.id.w_prev, act(c, "prev", 21)); v.setOnClickPendingIntent(R.id.w_play, act(c, "toggle", 22)); v.setOnClickPendingIntent(R.id.w_next, act(c, "next", 23));
-				if (f == null) Art.fetch(c, item, () -> draw(c));
+				if (f == null && !item.optString("k").isEmpty()) Art.fetch(c, item, () -> draw(c));
 			}
 			AppWidgetManager.getInstance(c).updateAppWidget(new ComponentName(c, Widget.class), v); shown = now;
 		} catch (Exception ignored) {}

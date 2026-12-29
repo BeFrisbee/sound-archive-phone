@@ -7,6 +7,7 @@ const SA = window.SA;
 /* ---------- icons ---------- */
 const P = {
   home: '<path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/>',
+  film: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9 5 3-5 3z"/>',
   folder: '<path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4.5l2 2H19a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>',
   list: '<path d="M4 6h16M4 12h16M4 18h10"/>',
   gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
@@ -340,6 +341,7 @@ function goTab(t){
   if (t === 'find' && here().v === 'search' && !here().q) $('#q')?.focus();
 }
 function back(){
+  if (bxw){ bxShut(); return true; }
   if (moving){ setMoving(''); return true; }
   if (sel && !npOpen && !lyOpen && $('#sheet').hidden){ endSel(); return true; }
   if (!$('#sheet').hidden){ closeSheet(); return true; }
@@ -351,11 +353,11 @@ function back(){
   return false;
 }
 window.SA_back = back;
-$('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) goTab(b.dataset.tab); });
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; if (!bxKnock(b.dataset.tab)) goTab(b.dataset.tab); });
 const TAB_IC = {home: ['home', '홈'], lib: ['grid', '보관함'], find: ['search', '검색'], lists: ['list', '재생목록'], set: ['gear', '설정']};
 document.querySelectorAll('#tabs [data-tab]').forEach(b => { const [i, l] = TAB_IC[b.dataset.tab]; b.innerHTML = ic(i) + `<span>${l}</span>`; });
 $('#tabs').insertAdjacentHTML('afterbegin', '<i id="pill"><u></u></i>');
-function paintTabs(){ $('#pill').style.transform = `translate3d(${Object.keys(TAB_IC).indexOf(tab) * 100}%,0,0)`; document.querySelectorAll('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab && !npOpen)); }
+function paintTabs(){ bxWatch(); $('#pill').style.transform = `translate3d(${Object.keys(TAB_IC).indexOf(tab) * 100}%,0,0)`; document.querySelectorAll('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab && !npOpen)); }
 
 // putting rows in order: a long press brings out the handles, and only a handle moves a row
 let moving = '', mvKey = '';   // '' | 'page' | 'queue'
@@ -1099,6 +1101,7 @@ function playMixed(list){
 function shuffled(list){ const a = [...list]; for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
 window.SA_state = s => {
+  if (bxState(s)) return;
   const prevK = nowKey(), prevQv = lastState?.qv;
   lastState = s; stateAt = performance.now();
   if (dig){ dgPaint(); if (s.counted !== countedSeen){ countedSeen = s.counted; if (s.counted && lib) applyOp({t: 'play', k: s.counted, day: dayKey()}); } return; }   // a match lies over everything else
@@ -2342,6 +2345,136 @@ window.SA_resume = async () => {
   const was = localRaw.join('\n'); await loadLocal(); if (localRaw.join('\n') === was) return;   // nothing new on the phone: the screen stays as it is
   while (!calm() || pz || sb) await new Promise(r => setTimeout(r, 300)); render();
 };
+
+/* ---------- 서랍: the PC's folder Music\_서랍, shown like a file explorer. Pressing 홈 five times quickly opens it ----------
+   Its songs play in place of everything else (Player.java): nothing is counted or kept, and leaving it stops them. */
+const BXP = '_서랍/', BXS = [['f', '파일 이름'], ['n', '트랙 번호'], ['t', '제목'], ['ar', '아티스트'], ['d', '길이'], ['m', '바뀐 날짜'], ['s', '크기']];
+const bx = {d: null, from: '', why: '', here: new Map(), s: null, at: 0, rep: pref('boxRep', 'off'), drag: null, busy: false};
+var bxw = null, bxReady; let bxN = 0, bxNt = 0, bxEnd = 0;
+function bxKnock(t){ const now = performance.now(); bxN = t === 'home' && now - bxNt < 550 ? bxN + 1 : 1; bxNt = now; if (t !== 'home') bxN = 0; if (bxN < 5 || here().v === 'box') return false; bxN = 0; fxEnd(); bx.d = null; go({v: 'box', path: ''}); bxLoad(); return true; }
+const bxDir = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', bxName = p => p.slice(p.lastIndexOf('/') + 1), bxMB = b => b >= 1e9 ? (b / 1e9).toFixed(1) + 'GB' : Math.max(1, Math.round(b / 1e6)) + 'MB';
+const bxHas = f => bx.here.has(f.p) && (!f.s || bx.here.get(f.p) === f.s), bxKind = p => /\.(flac|mp3|m4a|aac|wav|ogg|opus|alac|aiff?|wma)$/i.test(p) ? 'a' : /\.(jpe?g|jfif|png|webp|gif|bmp|avif)$/i.test(p) ? 'i' : 'v';
+let bxLT = 0;
+async function bxLoad(){
+  if (bx.busy) return; bx.busy = true;
+  const draw = () => { if (here().v !== 'box') return; const y = scrollY; render(); scrollTo(0, y); };
+  try{ bx.here = new Map((await run('boxLocal')).map(f => [f.p, f.s])); }catch{}
+  if (!bx.d) try{ const k = await fetch('/boxkept'); if (k.ok){ bx.d = await k.json(); bx.from = ''; bxExtra(); draw(); } }catch{}
+  try{ const r = await fetch('/pc/box'), j = await r.json(); if (!r.ok) throw new Error(/없는 주소/.test(j.error) ? 'PC 앱을 새 버전으로 업데이트해 주세요' : j.error); bx.d = j; bx.from = r.headers.get('X-From') || 'pc'; bx.why = '';
+    clearTimeout(bxLT); if (j.left && bx.from === 'pc') bxLT = setTimeout(() => { if (here().v === 'box') bxLoad(); }, 4000); }   // the PC is still reading lengths and titles
+  catch(e){ bx.from = 'cache'; bx.why = e.message; if (!bx.d) bx.d = {name: '서랍', dirs: [], files: []}; }
+  bxExtra();
+  bx.busy = false; await fxIdle(); draw();
+}
+// what is on the phone but no longer on the PC still shows
+function bxExtra(){ const on = new Set(bx.d.files.map(f => f.p)), dirs = new Set(bx.d.dirs); for (const [p, s] of bx.here) if (!on.has(p)) bx.d.files.push({p, s, m: 0, k: bxKind(p), only: 1}); for (const f of bx.d.files) for (let d = bxDir(f.p); d && !dirs.has(d); d = bxDir(d)) dirs.add(d); bx.d.dirs = [...dirs]; }
+const bxNo = f => f.n ? (f.c || 1) * 1000 + f.n : +(/^\s*(\d{1,3})(?!\d)/.exec(bxName(f.p)) || [])[1] || 1e6, bxCmp = new Intl.Collator('ko', {numeric: true, sensitivity: 'base'});
+function bxSort(l){ const by = pref('boxBy', 'f'), up = pref('boxUp', false), num = {n: bxNo, d: f => f.d || 0, m: f => f.m, s: f => f.s}[by], tx = {t: f => f.t || bxName(f.p), ar: f => f.ar || '\uffff'}[by];
+  return [...l].sort((a, b) => ((num ? num(a) - num(b) : tx ? bxCmp.compare(tx(a), tx(b)) : 0) || bxCmp.compare(bxName(a.p), bxName(b.p))) * (up ? -1 : 1)); }
+const bxOnly = () => pref('boxHere', false), bxAll = () => bxOnly() ? bx.d.files.filter(bxHas) : bx.d.files, bxUnder = p => bxAll().filter(f => !p || f.p.startsWith(p + '/'));
+const bxSum = l => { const n = k => l.filter(f => f.k === k).length; return [n('a') && n('a') + '곡', n('v') && `동영상 ${n('v')}개`, n('i') && `이미지 ${n('i')}장`].filter(Boolean).join(' · ') || '비어 있음'; };
+function bxAt(path){ const all = bxAll(), s = bxSort(all.filter(f => bxDir(f.p) === path)); return {dirs: bx.d.dirs.filter(d => bxDir(d) === path && (!bxOnly() || all.some(f => f.p.startsWith(d + '/')))).sort((a, b) => bxCmp.compare(bxName(a), bxName(b))), a: s.filter(f => f.k === 'a'), v: s.filter(f => f.k === 'v'), i: s.filter(f => f.k === 'i')}; }
+const bxPic = f => `<img src="/boximg?s=1&p=${encodeURIComponent(f.p)}&m=${f.m}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`;
+const bxOut = f => bx.from === 'cache' && !bxHas(f) ? ' away' : '', bxBtn = f => `<button class="mo" data-bget="${esc(f.p)}" aria-label="${bxHas(f) ? '폰에 있음, 눌러서 지우기' : '폰에 받기'}">${bxHas(f) ? have : ic('save')}</button>`;
+VIEWS.box = v => {
+  const top = bx.d?.name || '서랍', path = v.path || '', d = bx.d; let h = path ? backLink(bxDir(path) ? bxName(bxDir(path)) : top) : '';
+  if (!d) return headBig(top) + '<div class="spin"></div>';
+  const x = v.shown = bxAt(path), all = bxUnder(path);
+  h += headBig(path ? bxName(path) : top, `<button class="ico" data-bact="sort" aria-label="정렬">${ic('sortD')}</button>${path && d.files.some(f => f.p.startsWith(path + '/')) ? `<button class="ico" data-bact="get" aria-label="이 폴더를 폰에 받기">${all.length && bx.d.files.filter(f => f.p.startsWith(path + '/')).every(bxHas) ? have : ic('save')}</button>` : ''}`);
+  h += `<div class="tabs"><button data-bhere="0" class="${bxOnly() ? '' : 'on'}">폴더</button><button data-bhere="1" class="${bxOnly() ? 'on' : ''}">폰에 있는 폴더</button></div>`;
+  if (bx.from === 'cache' && !bxOnly()) h += `<p class="offline">${ic('off')}${esc(bx.why && /업데이트/.test(bx.why) ? bx.why : 'PC에 연결되지 않았어요. 폰에 받은 것만 열 수 있어요.')}</p>`;
+  const cover = p => { const f = d.files.find(f => f.k === 'i' && bxDir(f.p) === p && /^(cover|folder|front|jacket)\./i.test(bxName(f.p))); return f ? bxPic(f) : ''; };
+  h += x.dirs.map(p => { const c = cover(p); return `<button class="bxf" data-bdir="${esc(p)}"><i class="${c ? 'pic' : ''}">${ic('folder')}${c}</i><p><b class="one">${esc(bxName(p))}</b><span class="one">${bxSum(bxUnder(p))}</span></p>${ic('right')}</button>`; }).join('');
+  const sec = (t, l, body) => l.length ? `<div class="sec"><b>${t}</b><small>${l.length}개</small></div>${body}` : '', now = bx.s?.item?.k;
+  h += sec('음악', x.a, x.a.map(f => { const nm = bxName(f.p).replace(/\.[^.]+$/, ''); return `<div class="bxf${now === BXP + f.p ? ' now' : ''}${bxOut(f)}" role="button" data-bplay="${esc(f.p)}"><i>${ic('note')}</i><p><b class="one">${esc(bxName(f.p))}</b><span class="one">${esc([f.d ? fmt(f.d) : '', f.t && !nm.endsWith(f.t) ? f.t : '', f.ar].filter(Boolean).join(' · ') || bxMB(f.s))}</span></p>${bxBtn(f)}</div>`; }).join(''));
+  h += sec('동영상', x.v, x.v.map(f => `<div class="bxf${bxOut(f)}" role="button" data-bvid="${esc(f.p)}"><i class="pic wide">${ic('film')}${bxPic(f)}</i><p><b class="one">${esc(bxName(f.p))}</b><span>${bxMB(f.s)}</span></p>${bxBtn(f)}</div>`).join(''));
+  h += sec('이미지', x.i, `<div class="bxg">${x.i.map(f => `<button data-bimg="${esc(f.p)}" class="${bxOut(f)}" aria-label="${esc(bxName(f.p))}">${bxPic(f)}</button>`).join('')}</div>`);
+  if (!x.dirs.length && !x.a.length && !x.v.length && !x.i.length) h += `<p class="empty">${bxOnly() ? '폰에 받은 파일이 아직 없어요.' : path ? '비어 있는 폴더예요.' : `PC의 Music 폴더 안 「${BXP.slice(0, -1)}」 폴더에 넣은 것이 여기에 보여요.`}</p>`;
+  return h;
+};
+const bxAsk = f => bxHas(f) ? Promise.resolve(true) : bx.from === 'cache' ? (toast('폰에 없는 파일이에요. PC에 연결되면 열 수 있어요', 3500), Promise.resolve(false)) : okToStream([{k: BXP + f.p}]);
+async function bxPlay(p){
+  if (bx.s?.item?.k === BXP + p) return cmd('toggle');
+  const l = here().shown.a.filter(f => bx.from !== 'cache' || bxHas(f)), f = here().shown.a.find(f => f.p === p); if (!f || !(await bxAsk(f))) return;
+  setPref('boxAt', here().path); cmd('box', JSON.stringify({items: l.map(f => ({k: BXP + f.p, t: bxName(f.p), ar: f.ar || '', al: '', ak: '', cv: '', d: f.d || 0, sub: [f.t && !bxName(f.p).includes(f.t) ? f.t : '', f.ar].filter(Boolean).join(' · ')})), index: l.indexOf(f), repeat: bx.rep}));
+}
+$('#view').parentElement.addEventListener('click', async e => {
+  if (here().v !== 'box' || !e.target.closest('#view')) return; if (longFired) return; const b = s => e.target.closest(s), g = b('[data-bget]'), d = b('[data-bdir]'), p = b('[data-bplay]'), v = b('[data-bvid]'), i = b('[data-bimg]'), t = b('[data-bhere]'), a = b('[data-bact]')?.dataset.bact;
+  if (g){ const f = bx.d.files.find(f => f.p === g.dataset.bget); return f && bxKeep([f], bxName(f.p)); }
+  if (d) return go({v: 'box', path: d.dataset.bdir}); if (p) return bxPlay(p.dataset.bplay);
+  if (v){ const f = here().shown.v.find(f => f.p === v.dataset.bvid); if (await bxAsk(f)) run('boxVideo', {p: f.p}).catch(e => toast(e.message)); return; }
+  if (i){ const l = here().shown.i.filter(f => bx.from !== 'cache' || bxHas(f)), n = l.findIndex(f => f.p === i.dataset.bimg); if (n < 0) return bxAsk({p: '', s: 1}); return bxShow(l, n); }
+  if (t){ setPref('boxHere', t.dataset.bhere === '1'); render(); return; }
+  if (a === 'sort') bxSortSheet(); if (a === 'get') bxKeep(bx.d.files.filter(f => f.p.startsWith(here().path + '/')), bxName(here().path));
+});
+function bxSortSheet(){
+  const by = pref('boxBy', 'f'), up = pref('boxUp', false);
+  openSheet(`<div class="sth"><h3>정렬</h3><div class="sdr">${[[0, 'sortD', '아래로'], [1, 'sortU', '위로 (거꾸로)']].map(([u, i, l]) => `<button data-sd="${u}" class="${!!u === up ? 'on' : ''}" aria-pressed="${!!u === up}" aria-label="${l}">${ic(i)}</button>`).join('')}</div></div>${BXS.map(([k, l]) => `<button class="so${k === by ? ' on' : ''}" data-sb="${k}"><i></i>${l}</button>`).join('')}`);
+  $('#sheet').onclick = e => { const b = e.target.closest('[data-sb],[data-sd]'); if (!b) return; if (b.dataset.sb) setPref('boxBy', b.dataset.sb); else setPref('boxUp', b.dataset.sd === '1'); bxSortSheet(); const y = scrollY; render(); scrollTo(0, y); };
+}
+// to the phone, or off it again
+function bxKeep(files, name){
+  const need = files.filter(f => !bxHas(f)), del = !need.length, size = (del ? files : need).reduce((n, f) => n + f.s, 0);
+  if (!del && bx.from === 'cache') return toast('PC에 연결되면 받을 수 있어요', 3000); if (!del && dlBusy) return toast('다른 것을 받는 중이에요');
+  const go = async () => {
+    if (del){ try{ await run('boxDelete', files.map(f => f.p)); toast('폰에서 지웠어요'); }catch(e){ toast(e.message, 4000); } return bxLoad(); }
+    dlBusy = true; $('#dl').hidden = false; $('#dl .t').textContent = '받을 준비 중…'; $('#dl .bar i').style.width = '0';
+    try{ const r = await run('boxGet', {files: need.map(f => ({p: f.p, s: f.s, m: f.m}))}); toast(r.stopped ? `멈췄어요 · ${r.got}개 받음` : `${r.got}개를 폰에 받았어요`); }catch(e){ toast(e.message, 4000); }
+    dlBusy = false; $('#dl').hidden = true; bxLoad();
+  };
+  if (!del && need.length === 1 && size < 3e8) return go();
+  openSheet(`<h3>${del ? '폰에서 지울까요?' : '폰에 받을까요?'}</h3><p class="txt">「${esc(name)}」 ${files.length > 1 ? `${bxSum(del ? files : need)} · ` : ''}${bxMB(size)}${del ? '를 폰에서 지워요. PC에 있는 파일은 그대로예요.' : ''}</p><div class="acts2"><button class="btn" data-r="0">취소</button><button class="btn p" data-r="1">${del ? '지우기' : '받기'}</button></div>`);
+  $('#sheet').onclick = e => { const b = e.target.closest('[data-r]'); if (!b) return; closeSheet(); if (b.dataset.r === '1') go(); };
+}
+
+/* what plays: a bar of its own above the tabs, with a line that can be dragged (long recordings) */
+let bxBoot = true;
+function bxState(s){   // true: the state belongs to 서랍 and nothing else on the page may see it
+  if (!s.box){ bxBoot = false; if (bx.s){ bx.s = null; bxBar(); } return false; }
+  if (here().v !== 'box'){
+    if (bxBoot && (s.playing || s.buffering)){ bxBoot = false; const p = pref('boxAt', ''); stacks.home.length = 1; stacks.home.push({v: 'box', path: ''}); if (p) stacks.home.push({v: 'box', path: p}); tab = 'home'; bx.s = s; render(); bxLoad(); }   // the page was loaded anew while it plays
+    else { bxBoot = false; bxLeave(); lastState = null; paintMini(); return true; }
+  }
+  bxBoot = false; const was = bx.s?.item?.k; bx.s = s; bx.at = performance.now(); lastState = null; paintMini(); bxBar();
+  if (was !== s.item?.k) document.querySelectorAll('#view [data-bplay]').forEach(e => e.classList.toggle('now', BXP + e.dataset.bplay === s.item?.k)); if (s.err && was === s.item?.k) toast(s.err, 3500); return true;
+}
+function bxLeave(){ if (Date.now() - bxEnd < 800) return; bxEnd = Date.now(); cmd('boxEnd'); }
+function bxWatch(){ if (!bxReady || !bx.s || here().v === 'box') return; bx.s = null; bxBar(); bxLeave(); }
+const bxPos = () => { const s = bx.s; return s ? Math.min(s.at + (s.playing && !s.buffering ? performance.now() - bx.at : 0), s.dur || 1e12) / 1000 : 0; };
+function bxBar(){
+  const s = bx.s, b = $('#bxb'), it = s?.item; b.hidden = !it; $('#app').classList.toggle('boxed', !!it); clearInterval(bx.t); if (!it){ b.innerHTML = b.dataset.k = ''; if (!lastState?.item) document.documentElement.style.setProperty('--dock', '60px'); return; }
+  document.documentElement.style.setProperty('--dock', '178px');
+  if (b.dataset.k !== it.k){ b.dataset.k = it.k; b.innerHTML = `<p><b class="one">${esc(it.t)}</b><span class="one"></span></p><div class="ln"><i></i><u></u></div><div class="tm"><span></span><span></span></div>
+    <div class="ct"><button data-bc="rep" class="rp" aria-label="반복">${ic('repeat')}<i></i></button><button data-bc="-15" class="s15" aria-label="15초 뒤로">−15</button><button data-bc="prev" aria-label="이전">${icf('prev')}</button><button data-bc="toggle" class="pc" aria-label="재생 / 일시정지"></button><button data-bc="next" aria-label="다음">${icf('next')}</button><button data-bc="15" class="s15" aria-label="15초 앞으로">+15</button><button data-bc="out" class="rp" aria-label="멈추고 닫기">${ic('x')}</button></div>`; }
+  b.querySelector('p span').textContent = s.err || (s.buffering ? '불러오는 중…' : it.sub || ''); setIcon(b.querySelector('.pc'), s.playing || s.buffering ? 'pause' : 'play'); const r = b.querySelector('.rp'); r.classList.toggle('on', bx.rep !== 'off'); r.querySelector('i').textContent = bx.rep === 'one' ? '1' : '';
+  bxTick(); bx.t = setInterval(() => { if (!document.hidden) bxTick(); }, 300);
+}
+function bxTick(){ const s = bx.s; if (!s) return; const d = (s.dur || 0) / 1000, p = bx.drag ?? bxPos(), k = d ? Math.min(1, p / d) : 0, l = $('#bxb .ln'), t = $('#bxb').querySelectorAll('.tm span'); if (!l) return; l.querySelector('i').style.width = l.querySelector('u').style.left = k * 100 + '%'; t[0].textContent = fmt(p); t[1].textContent = d ? fmt(d) : ''; }
+const bxSeek = sec => { const s = bx.s; if (!s) return; const ms = Math.round(Math.max(0, Math.min((s.dur || 1e12) - 500, sec * 1000))); s.at = ms; bx.at = performance.now(); cmd('seek', ms); bxTick(); };
+$('#bxb').addEventListener('click', e => { const c = e.target.closest('[data-bc]')?.dataset.bc; if (!c) return; if (c === 'rep'){ bx.rep = {off: 'all', all: 'one', one: 'off'}[bx.rep]; setPref('boxRep', bx.rep); cmd('repeat', bx.rep); toast({off: '반복 안 함', all: '이 폴더 반복', one: '한 곡 반복'}[bx.rep], 1500); bxBar(); } else if (c === 'out'){ bx.s = null; bxBar(); bxLeave(); document.querySelectorAll('#view .bxf.now').forEach(x => x.classList.remove('now')); } else if (+c) bxSeek(bxPos() + +c); else cmd(c); });
+$('#bxb').addEventListener('pointerdown', e => { const l = e.target.closest('.ln'); if (!l || !bx.s?.dur) return; e.stopPropagation(); l.setPointerCapture(e.pointerId); const q = l.getBoundingClientRect(), at = x => cl01((x - q.left) / q.width) * bx.s.dur / 1000; bx.drag = at(e.clientX); bxTick(); l.classList.add('on');
+  l.onpointermove = m => { bx.drag = at(m.clientX); bxTick(); }; l.onpointerup = l.onpointercancel = m => { l.onpointermove = l.onpointerup = l.onpointercancel = null; l.classList.remove('on'); const p = bx.drag; bx.drag = null; if (m.type === 'pointerup' && p != null) bxSeek(p); else bxTick(); }; });
+
+/* pictures: sideways for the next one, two fingers or two taps to look closer */
+function bxShow(list, n){ bxw = {list, n, z: 1, x: 0, y: 0}; $('#bxi').hidden = false; $('#bxi').innerHTML = `<div class="tp"><button class="ico" data-bi="x" aria-label="닫기">${ic('back')}</button><b class="one"></b><span></span></div><div class="im"><img alt=""></div>`; bxImg(); }
+function bxShut(){ bxw = null; $('#bxi').hidden = true; $('#bxi').innerHTML = ''; }
+function bxImg(from = 0){
+  const w = bxw, f = w.list[w.n], i = $('#bxi img'), s = $('#bxi .tp span'); w.z = 1; w.x = w.y = 0; $('#bxi .tp b').textContent = bxName(f.p); s.textContent = `${w.n + 1} / ${w.list.length}`;
+  const src = `/boximg?p=${encodeURIComponent(f.p)}&m=${f.m}`, n = new Image(); n.alt = ''; n.src = `/boximg?s=1&p=${encodeURIComponent(f.p)}&m=${f.m}`; i.replaceWith(n); const big = new Image(); big.onload = () => { if (bxw === w && w.list[w.n] === f) n.src = src; }; big.onerror = () => { if (bxw === w && w.list[w.n] === f) toast('이미지를 열지 못했어요'); }; big.src = src;
+  if (from) n.animate([{transform: `translateX(${from * 60}px)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: 200, easing: 'ease-out'});
+}
+{ const v = $('#bxi'), P = new Map(); let g = null, tapAt = 0; const set = () => { const i = $('#bxi img'); if (i) i.style.transform = `translate(${bxw.x}px,${bxw.y}px) scale(${bxw.z})`; }, gap = () => { const [a, b] = [...P.values()]; return {d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2 - innerWidth / 2, y: (a.y + b.y) / 2 - innerHeight / 2}; };
+  for (const t of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) v.addEventListener(t, e => { e.stopPropagation(); if (t === 'touchmove' && e.cancelable) e.preventDefault(); }, {passive: false});
+  v.addEventListener('pointerdown', e => { e.stopPropagation(); if (!bxw || e.target.closest('button')) return; P.set(e.pointerId, {x: e.clientX, y: e.clientY}); g = P.size === 2 ? {...gap(), z: bxw.z, ox: bxw.x, oy: bxw.y, two: true} : {sx: e.clientX, sy: e.clientY, ox: bxw.x, oy: bxw.y, moved: false}; });
+  v.addEventListener('pointermove', e => { e.stopPropagation(); if (!bxw || !P.has(e.pointerId) || !g) return; P.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    if (g.two && P.size === 2){ const n = gap(), z = Math.max(1, Math.min(10, g.z * n.d / g.d)), k = z / g.z; bxw.z = z; bxw.x = z === 1 ? 0 : n.x - (g.x - g.ox) * k; bxw.y = z === 1 ? 0 : n.y - (g.y - g.oy) * k; set(); }
+    else if (!g.two){ const dx = e.clientX - g.sx, dy = e.clientY - g.sy; if (Math.abs(dx) + Math.abs(dy) > 8) g.moved = true; if (bxw.z > 1){ bxw.x = g.ox + dx; bxw.y = g.oy + dy; } else bxw.x = dx; set(); } });
+  for (const t of ['pointerup', 'pointercancel']) v.addEventListener(t, e => { e.stopPropagation(); if (!P.delete(e.pointerId) || !bxw || !g) return; const h = g; if (P.size){ g = null; return; } g = null; if (h.two) return;
+    if (bxw.z === 1){ const dx = e.clientX - h.sx; if (t === 'pointerup' && Math.abs(dx) > 60 && bxw.list.length > 1){ const d = dx < 0 ? 1 : -1; bxw.n = (bxw.n + d + bxw.list.length) % bxw.list.length; return bxImg(d); } bxw.x = 0; set(); }
+    if (!h.moved && t === 'pointerup'){ const now = performance.now(); if (now - tapAt < 300){ tapAt = 0; bxw.z = bxw.z > 1 ? 1 : 2.5; bxw.x = bxw.z > 1 ? -(e.clientX - innerWidth / 2) * 1.5 : 0; bxw.y = bxw.z > 1 ? -(e.clientY - innerHeight / 2) * 1.5 : 0; set(); } else tapAt = now; } });
+  v.addEventListener('click', e => { e.stopPropagation(); if (e.target.closest('[data-bi]')) bxShut(); }); }
+bxReady = true;
+
 (async () => {
   try{ const s = SA ? JSON.parse(SA.state()) : null; if (s) SA_state(s); }catch{}
   paintAmbient();

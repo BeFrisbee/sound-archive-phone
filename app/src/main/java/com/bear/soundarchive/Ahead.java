@@ -26,13 +26,16 @@ final class Ahead {
 	void drop(String k) { at(k).delete(); }
 
 	/** next: songs to fetch, in this order; keep: others that stay for now (the one playing, the one before). */
+	/* A song of this size (an hour of music) is not fetched beforehand: it would take a long while and, away from home, a lot of data. It starts straight from the PC. */
+	static final long MOST = 160L * 1024 * 1024;
+	private final Set<String> large = java.util.Collections.synchronizedSet(new HashSet<>());
 	synchronized void want(Net n, List<String> next, List<String> keep) {
 		if (closed) return; net = n; if (!next.equals(wants)) wants = new ArrayList<>(next);
 		Set<String> names = new HashSet<>(); for (String k : next) { names.add(at(k).getName()); names.add(at(k).getName() + ".part"); } for (String k : keep) names.add(at(k).getName());
 		File[] l = dir.listFiles(); if (l != null) for (File f : l) if (!names.contains(f.getName())) f.delete();
 		if (worker == null && todo() != null) { worker = new Thread(this::work, "ahead"); worker.setPriority(Thread.MIN_PRIORITY); worker.start(); }
 	}
-	private synchronized String todo() { if (!closed) for (String k : wants) if (!at(k).isFile()) return k; return null; }
+	private synchronized String todo() { if (!closed) for (String k : wants) if (!at(k).isFile() && !large.contains(k)) return k; return null; }
 	private synchronized boolean wanted(String k) { return !closed && wants.contains(k); }
 	synchronized boolean working() { return worker != null; }
 	/* Not as fast as it goes: taking a whole song at full speed over Wi-Fi can disturb Bluetooth earphones, which share the air with it,
@@ -44,7 +47,7 @@ final class Ahead {
 		int fails = 0;
 		while (true) {
 			String k; synchronized (this) { k = todo(); if (k == null || fails >= 6) { worker = null; return; } }
-			try { if (get(k)) { fails = 0; host.ready(k); } }
+			try { if (get(k)) { fails = 0; host.ready(k); } else if (large.contains(k)) host.ready(k); }
 			catch (Exception e) { fails++; pause(fails * 3000L); }   // what has arrived stays, and the rest is asked for next time
 		}
 	}
@@ -59,6 +62,7 @@ final class Ahead {
 			if (code != 200 && code != 206) throw new Exception("HTTP " + code);
 			if (code == 200) from = 0;
 			long len = c.getContentLengthLong(), n = 0;
+			if (from + len > MOST) { large.add(k); part.delete(); return false; }
 			try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(part, from > 0)) {
 				byte[] b = new byte[32 * 1024]; int r; long t0 = System.nanoTime();
 				while ((r = in.read(b)) > 0) { out.write(b, 0, r); n += r; if (!wanted(k)) break; long early = n * 1000 / PER_SECOND - (System.nanoTime() - t0) / 1000000; if (early > 5) pause(Math.min(early, 500)); for (int w = 0; w < 40 && host.busy() && wanted(k); w++) pause(250); }

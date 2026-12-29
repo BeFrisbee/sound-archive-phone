@@ -26,7 +26,7 @@ final class App {
 	static Net net(Context c) { SharedPreferences p = prefs(c); return new Net(p.getString("host", ""), p.getString("code", "")); }
 
 	/** Where a song with this library key lives on the phone (the same folders as on the PC). */
-	static File music(String key) { return new File(Music.root(), key); }
+	static File music(String key) { return Box.is(key) ? Box.file(key) : new File(Music.root(), key); }
 
 	static String today() { return new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date()); }
 

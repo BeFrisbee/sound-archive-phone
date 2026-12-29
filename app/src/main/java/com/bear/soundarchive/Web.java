@@ -70,6 +70,9 @@ final class Web extends WebViewClient {
 			if (p.equals("/pc/album")) return pc("/album?k=" + enc(u.getQueryParameter("k")), null);
 			if (p.equals("/pc/lyrics")) return lyrics(u.getQueryParameter("k"));
 			if (p.equals("/cover")) return small(u.getQueryParameter("k"), u.getQueryParameter("v"), u.getQueryParameter("s"), "1".equals(u.getQueryParameter("b")));
+			if (p.equals("/pc/box")) return pc("/box", new File(act.getFilesDir(), "box.json"));
+			if (p.equals("/boxkept")) { File f = new File(act.getFilesDir(), "box.json"); return f.isFile() ? bytes(200, "application/json", App.readFile(f), null) : json(404, err("아직 없어요")); }
+			if (p.equals("/boximg")) return boxImage(u.getQueryParameter("p"), u.getQueryParameter("m"), "1".equals(u.getQueryParameter("s")));
 			if (p.equals("/pc/wave")) return wave(u.getQueryParameter("k"));
 		} catch (Exception e) { return json(500, err(Net.why(e))); }
 		return json(404, err("없는 주소예요"));
@@ -151,6 +154,22 @@ final class Web extends WebViewClient {
 		File f = new File(new File(act.getFilesDir(), "waves"), App.hash(k) + ".json");
 		if (!f.isFile()) App.writeFile(f, fromPc("/wave?k=" + enc(k), 120000));
 		return bytes(200, "application/json", App.readFile(f), null);
+	}
+
+	/** A picture of 서랍: small ones are kept in the cache, a large one is read from the phone when it is here, else from the PC. */
+	WebResourceResponse boxImage(String p, String m, boolean small) throws Exception {
+		File here = Box.file(Box.PRE + p); Map<String, String> h = new HashMap<>(); h.put("Cache-Control", "no-store");
+		if (!small) return bytes(200, Box.type(p), here.isFile() ? App.readFile(here) : fromPc("/file?p=" + enc(Box.PRE + p), 60000), h);
+		File f = new File(new File(act.getCacheDir(), "boxthumb"), App.hash(p + "|" + m) + ".jpg");
+		if (f.isFile()) return bytes(200, "image/jpeg", App.readFile(f), h);
+		byte[] b = null;
+		if (here.isFile()) try {
+			android.graphics.Bitmap i = Art.read(here, 300);
+			if (i == null) { android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever(); try { r.setDataSource(here.getPath()); i = r.getFrameAtTime(1000000); if (i != null && i.getWidth() > 640) i = android.graphics.Bitmap.createScaledBitmap(i, 640, Math.max(1, 640 * i.getHeight() / i.getWidth()), true); } finally { r.release(); } }
+			if (i != null) { java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); i.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, o); b = o.toByteArray(); }
+		} catch (Exception | OutOfMemoryError ignored) {}
+		if (b == null) b = fromPc("/boxthumb?s=480&p=" + enc(p), 30000);
+		App.writeFile(f, b); return bytes(200, "image/jpeg", b, h);
 	}
 
 	/** Lists show covers far smaller than they are kept: s=1 for the rows (160 px), s=2 for the tiles (420 px), made once and kept beside the others. */
@@ -341,6 +360,10 @@ final class Web extends WebViewClient {
 				List<String> l = new ArrayList<>(); for (int k = 0; k < a.length(); k++) l.add(new File(t.store, a.getJSONObject(k).getString("f")).getPath());
 				TidyScan.tell(act, l); return String.valueOf(n);
 			}
+			case "boxLocal": return Box.local().toString();
+			case "boxDelete": return String.valueOf(Box.delete(new JSONArray(arg)));
+			case "boxGet": { JSONObject a = new JSONObject(arg); return get(Box.need(a.getJSONArray("files")), ""); }
+			case "boxVideo": { JSONObject a = new JSONObject(arg); act.runOnUiThread(() -> act.startActivity(new Intent(act, VideoActivity.class).putExtra("p", a.optString("p")))); return "true"; }
 			case "hitches": return Hitch.all(act).toString();
 			case "hitchClear": Hitch.clear(act); return "true";
 			case "stopDownload": stopDownload = true; return "true";
@@ -418,9 +441,17 @@ final class Web extends WebViewClient {
 			if (it.dst.isFile() && it.dst.length() == it.size) continue;
 			get.add(it);
 		}
+		String r = get(get, a.optString("name"));
+		if (Pa.installed(act)) Pa.rescan(act);
+		return r;
+	}
+	/** Fetches these files, with a notification and a line on the screen that say how far it is. */
+	String get(List<Music.Item> get, String name) throws Exception {
+		boolean wifiOnly = App.prefs(act).getBoolean("wifiOnly", true); Net n = App.net(act);
+		if (wifiOnly && !Music.onWifi(act)) throw new Exception("와이파이에서만 받도록 되어 있어요. 와이파이에 연결한 뒤 다시 눌러 주세요.");
 		stopDownload = false;
 		Music m = new Music(act, n); m.loadManifest();
-		String name = a.optString("name"); int got;
+		int got;
 		if (!get.isEmpty()) Fetching.begin(act, name);
 		try { got = m.fetch(get, wifiOnly, new Music.Progress() {
 			long last;
@@ -431,7 +462,6 @@ final class Web extends WebViewClient {
 			}
 			@Override public boolean stop() { return stopDownload; }
 		}); } finally { Fetching.end(); }
-		if (Pa.installed(act)) Pa.rescan(act);
 		return new JSONObject().put("got", got).put("wanted", get.size()).put("stopped", stopDownload).toString();
 	}
 

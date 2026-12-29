@@ -79,6 +79,7 @@ final class Music {
 	}
 
 	void record(Item it) {
+		if (Box.is(it.rel)) return;
 		try { manifest.put(it.rel, new JSONObject().put("s", it.size).put("m", it.mtime).put("ps", it.dst.length()).put("pm", it.dst.lastModified())); }
 		catch (Exception ignored) {}
 	}
