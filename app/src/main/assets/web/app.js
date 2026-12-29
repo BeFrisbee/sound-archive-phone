@@ -17,7 +17,6 @@ const P = {
   off: '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.5 4.5 0 0 0 7 18.500zM4 4l16 17"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/>',
   rank: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.7V17c0 .6-.5 1-1 1.2C7.9 18.8 7 20.2 7 22M14 14.7V17c0 .6.5 1 1 1.2 1.1.6 2 2 2 3.8"/><path d="M18 2H6v7a6 6 0 0 0 12 0z"/>',
-  dig: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
   shuffle: '<path d="m18 14 4 4-4 4M18 2l4 4-4 4M2 18h2a4 4 0 0 0 3.3-1.7l5.4-7.6A4 4 0 0 1 16 7h6M2 6h2a4 4 0 0 1 3.3 1.7l.4.5M22 18h-6a4 4 0 0 1-3.3-1.8l-.4-.4"/>',
   repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
   play: '<path d="M7 4.5v15l12-7.5z"/>',
@@ -33,6 +32,7 @@ const P = {
   cloud: '<path d="M17.5 19H8a5 5 0 1 1 1.2-9.86A6 6 0 0 1 20.5 11a4 4 0 0 1-3 8z"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  lyrsync: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.200 2"/>',
   dig: '<path d="M3 5h4v4H3zM3 15h4v4H3zM7 7h4v10H7M11 12h5M16 10h5v4h-5z"/>',
   queue: '<path d="M4 6h12M4 11h12M4 16h7"/><path d="M15 14.500v6l5-3z" fill="currentColor"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',
@@ -2210,14 +2210,14 @@ function drawLs(){
     <div class="form" style="padding-top:0"><input id="ls-t" placeholder="제목" value="${esc(ls.title ?? '')}"><input id="ls-a" placeholder="아티스트 (비워도 돼요)" value="${esc(ls.artist ?? '')}"><button class="btn" data-lsgo="1" style="justify-content:center">${ic('search')}검색</button></div>
     ${prev ? `<div class="ls-prev">${esc(prev.text ? prev.text.replace(/\[[^\]]*\]/g, '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 12).join('\n') : prev.loading ? '가사를 불러오는 중…' : '(가사 없음)')}</div>
       <div class="acts2"><button class="btn p" data-lsuse="1"${prev.text ? '' : ' disabled'}>이 가사로 저장</button></div>` : ''}
-    <div class="ls-res">${ls.busy ? '<div class="spin"></div>' : ls.msg ? `<p class="txt">${esc(ls.msg)}</p>` : ls.list.map((r, n) => { const dd = ls.dur && r.d ? Math.round(r.d - ls.dur) : null;
-      return `<button class="tr${n === ls.sel ? ' sel' : ''}" data-lspick="${n}"><p><b class="one">${esc(r.t)}</b><span class="one">${esc([r.ar, r.al].filter(Boolean).join(' · '))}</span></p><span class="dd">${r.d ? fmt(r.d) : ''}${dd != null ? (dd === 0 ? ' · 같음' : ` · ${dd > 0 ? '+' : ''}${dd}초`) : ''}</span><i>${esc(r.kind || '')}</i></button>`; }).join('')}</div>`);
+    <div class="ls-res">${ls.busy ? '<div class="spin"></div>' : ls.msg ? `<p class="txt">${esc(ls.msg)}</p>` : ls.list.map((r, n) => { const dd = ls.dur && r.d ? Math.round(r.d - ls.dur) : null, sy = r.kind === '싱크', head = ls.src !== 'lrclib' ? '' : !n ? (sy ? `<h4 class="sy">싱크 가사 <small>${ls.list.filter(x => x.kind === '싱크').length}</small></h4>` : '<h4>싱크 가사는 없어요</h4>') : !sy && ls.list[n - 1].kind === '싱크' ? '<h4>그 밖의 가사</h4>' : '';
+      return head + `<button class="tr${n === ls.sel ? ' sel' : ''}" data-lspick="${n}"><p><b class="one">${esc(r.t)}</b><span class="one">${esc([r.ar, r.al].filter(Boolean).join(' · '))}</span></p><span class="dd">${r.d ? fmt(r.d) : ''}${dd != null ? (dd === 0 ? ' · 같음' : ` · ${dd > 0 ? '+' : ''}${dd}초`) : ''}</span><i${sy ? ' class="sy"' : ''}>${sy ? ic('lyrsync') : ''}${esc(r.kind || '')}</i></button>`; }).join('')}</div>`);
   $('#sheet').onclick = lsClick;
 }
 async function lsRun(){
   ls.busy = true; ls.msg = ''; ls.sel = -1; drawLs();
   try{ const r = (await run('lyr', {do: 'search', k: ls.k, src: ls.src, title: ls.title, artist: ls.artist}));
-    ls.title = r.title; ls.artist = r.artist; ls.dur = r.dur; ls.list = r.list || [];
+    ls.title = r.title; ls.artist = r.artist; ls.dur = r.dur; ls.list = r.list || []; if (ls.src === 'lrclib') ls.list = [...ls.list.filter(x => x.kind === '싱크'), ...ls.list.filter(x => x.kind !== '싱크')];   // the timed ones on top, each part still with the closest length first
     if (!ls.list.length) ls.msg = ls.src === 'lrclib' ? '결과가 없어요. 아티스트를 비우거나 제목을 줄여 보세요. 한국 곡이면 벅스에서도 찾아보세요.' : '결과가 없어요. 일본 곡은 벅스에 영어 제목으로 올라와 있는 경우가 많아요.'; }
   catch(e){ ls.msg = e.message; }
   ls.busy = false; drawLs();
