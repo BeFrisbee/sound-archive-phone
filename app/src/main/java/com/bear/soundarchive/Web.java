@@ -227,7 +227,7 @@ final class Web extends WebViewClient {
 						.put("metered", App.metered(act)).put("wifiOnly", p.getBoolean("wifiOnly", true)).put("warnData", p.getBoolean("warnData", true))
 						.put("autoSync", p.getBoolean("autoSync", false)).put("lastSync", p.getLong("lastSync", 0)).put("lastSyncText", p.getString("lastSyncText", ""))
 						.put("ahead", p.getBoolean("ahead", true)).put("gapless", p.getBoolean("gapless", true)).put("soft", p.getBoolean("soft", true)).put("xfade", p.getInt("xfade", 0)).put("xfadeAlbum", p.getBoolean("xfadeAlbum", false)).put("stop", p.getBoolean("stop", false))
-						.put("boxJoin", p.getString("boxJoin", "plain")).put("boxXfade", p.getInt("boxXfade", 5)).put("boxStop", p.getBoolean("boxStop", false)).put("boxKeep", p.getBoolean("boxKeep", true))
+						.put("boxJoin", p.getString("boxJoin", "plain")).put("boxXfade", p.getInt("boxXfade", 5)).put("boxStop", p.getBoolean("boxStop", false)).put("boxKeep", p.getBoolean("boxKeep", true)).put("boxHide", p.getBoolean("boxHide", true))
 						.put("hitches", Hitch.count(act)).put("syncWaiting", p.getBoolean("syncWaiting", false)).put("pending", Ops.pending(act).length())
 						.put("root", Music.place).put("insetTop", act.insetTop).put("insetBottom", act.insetBottom);
 			} catch (Exception ignored) {}
@@ -367,8 +367,9 @@ final class Web extends WebViewClient {
 				TidyScan.tell(act, l); return String.valueOf(n);
 			}
 			case "boxLocal": return Box.local(act).toString();
-			case "boxDirs": { JSONArray a = new JSONArray(); for (String[] d : Box.dirs) a.put(new JSONObject().put("n", d[0]).put("p", d[1])); return a.toString(); }
+			case "boxDirs": { JSONArray a = new JSONArray(); for (String[] d : Box.dirs) a.put(new JSONObject().put("n", d[0]).put("p", d[1]).put("h", Box.hidden(d[1]))); return a.toString(); }
 			case "boxAdd": needFiles(); return JSONObject.quote(Box.add(act, arg));
+			case "boxHide": needFiles(); App.prefs(act).edit().putBoolean("boxHide", "1".equals(arg)).commit(); Box.marks(act); return "true";
 			case "boxDrop": Box.drop(act, arg); return "true";
 			case "boxDelete": return String.valueOf(Box.delete(new JSONArray(arg)));
 			case "boxGet": { JSONObject a = new JSONObject(arg); return get(Box.need(a.getJSONArray("files")), ""); }

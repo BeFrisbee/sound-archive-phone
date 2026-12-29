@@ -37,13 +37,48 @@ final class Box {
 		Folders.usable(store(), p); if (in(Music.place, p)) throw new Exception("앱이 쓰는 음악 폴더 전체는 추가할 수 없어요. 그 안의 폴더를 골라 주세요");
 		for (String[] d : dirs) if (in(p, d[1]) || in(d[1], p)) throw new Exception("이미 추가한 「" + d[0] + "」 폴더와 겹쳐요");
 		String b = p.substring(p.lastIndexOf('/') + 1), n = b; for (int k = 2; dir(n) != null; k++) n = b + " (" + k + ")";
-		List<String[]> l = new ArrayList<>(dirs); l.add(new String[]{n, p}); keep(c, l); return n;
+		List<String[]> l = new ArrayList<>(dirs); l.add(new String[]{n, p}); keep(c, l); marks(c); return n;
 	}
-	static void drop(Context c, String n) { List<String[]> l = new ArrayList<>(); for (String[] d : dirs) if (!d[0].equals(n)) l.add(d); keep(c, l); }
+	static void drop(Context c, String n) { List<String[]> l = new ArrayList<>(); for (String[] d : dirs) if (!d[0].equals(n)) l.add(d); keep(c, l); marks(c); }
+
+	/* Kept from other apps: an empty .nomedia file in a folder makes Android leave it out of what galleries and music players are given.
+	   Only files put there by this app are ever taken away again. The phone's standard folders, and those for photos and screenshots, never get one
+	   (Android could no longer save into them); the folders right inside such a one do. */
+	private static final java.util.Set<String> STD = new java.util.HashSet<>(java.util.Arrays.asList("music", "podcasts", "ringtones", "alarms", "notifications", "pictures", "movies", "download", "dcim", "documents", "audiobooks", "recordings", "android"));
+	static boolean std(String rel) { String r = rel.toLowerCase(Locale.ROOT), n = r.substring(r.lastIndexOf('/') + 1); return r.isEmpty() || STD.contains(r) || r.equals("dcim/camera") || n.startsWith("screenshot") || n.startsWith("screen record") || n.equals("screenrecorder"); }
+	static boolean hide(Context c) { return App.prefs(c).getBoolean("boxHide", true); }
+	private static void wanted(String rel, List<String> out, int depth) {
+		if (!std(rel)) { out.add(rel); return; } if (depth > 2) return;
+		File[] l = new File(store(), rel).listFiles(); if (l != null) for (File f : l) if (!f.getName().startsWith(".") && f.isDirectory()) wanted(rel + "/" + f.getName(), out, depth + 1);
+	}
+	static synchronized void marks(Context c) {
+		if (android.os.Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager()) return;
+		List<String> want = new ArrayList<>(), have = new ArrayList<>(), now = new ArrayList<>(); if (hide(c)) for (String[] d : dirs) wanted(d[1], want, 0);
+		try { JSONArray a = new JSONArray(App.prefs(c).getString("boxmarks", "[]")); for (int k = 0; k < a.length(); k++) have.add(a.getString(k)); } catch (Exception ignored) {}
+		List<File> changed = new ArrayList<>();
+		for (String r : have) {
+			File d = new File(store(), r), f = new File(d, ".nomedia"); if (want.contains(r) && f.isFile()) { now.add(r); continue; }
+			if (!f.isFile()) continue; if (f.length() == 0 && f.delete()) changed.add(d); else if (f.length() == 0) now.add(r);
+		}
+		for (String r : want) {
+			File d = new File(store(), r), f = new File(d, ".nomedia"); if (now.contains(r) || !d.isDirectory() || f.exists()) continue;
+			try { if (f.createNewFile()) { now.add(r); changed.add(d); } } catch (Exception ignored) {}
+		}
+		if (!now.equals(have)) { JSONArray a = new JSONArray(); for (String r : now) a.put(r); App.prefs(c).edit().putString("boxmarks", a.toString()).commit(); }
+		if (changed.isEmpty()) return;
+		List<String> tell = new ArrayList<>(); for (File d : changed) { tell.add(new File(d, ".nomedia").getPath()); tell.add(d.getPath()); media(d, tell, 0); }
+		TidyScan.tell(c, tell);   // Android looks again at once, so they go from (or come back to) the other apps' lists
+	}
+	private static void media(File d, List<String> out, int depth) {
+		File[] l = d.listFiles(); if (l == null || depth > 12) return;
+		for (File f : l) { if (f.getName().startsWith(".") || out.size() > 6000) continue; if (f.isDirectory()) media(f, out, depth + 1); else if (A.matcher(f.getName()).matches() || IV.matcher(f.getName()).matches() || f.getName().toLowerCase(Locale.ROOT).endsWith(".heic")) out.add(f.getPath()); }
+	}
+	static boolean hidden(String rel) { for (File d = new File(store(), rel); d != null && !d.equals(store()); d = d.getParentFile()) if (new File(d, ".nomedia").isFile()) return true; return false; }
 	private static File dir(String n) { for (String[] d : dirs) if (d[0].equals(n)) return new File(store(), d[1]); return null; }
 	static boolean added(File f) { for (String[] d : dirs) if (new File(store(), d[1]).equals(f)) return true; return false; }
 
 	static JSONArray local(Context c) {
+		if (!dirs.isEmpty()) marks(c);
 		JSONArray out = new JSONArray(); walk(home, "", out, 0); List<Object[]> todo = new ArrayList<>(); JSONObject t = tags(c);
 		for (String[] d : dirs) mine(new File(store(), d[1]), MINE + d[0], out, t, todo, 0);
 		if (!todo.isEmpty()) read(c, todo); return out;

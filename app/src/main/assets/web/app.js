@@ -2412,7 +2412,9 @@ VIEWS.box = v => {
 VIEWS.boxset = () => { const I = info();
   return backLink(bx.name) + headBig(bx.name + ' 설정') + `<div class="set"><div class="h">재생</div><div class="card">${segRow('boxJoin', '곡이 넘어갈 때', JOINS, I.boxJoin || 'plain')}${I.boxJoin === 'fade' ? xfRow('bxf', I.boxXfade || 5) : ''}${segRow('boxStop', '곡이 끝나면', ENDS, I.boxStop ? 1 : 0)}${segRow('boxSkip', '앞뒤로 넘기는 간격', [5, 15, 30, 60].map(n => [n, n + '초']), pref('boxSkip', 15))}${tgRow('boxKeep', '듣던 곳에서 이어 듣기', '10분이 넘는 곡은 멈춘 곳을 기억해요', I.boxKeep !== false)}</div>
     <div class="h">보기</div><div class="card">${bxTg('boxLast', '마지막에 보던 폴더에서 열기', '끄면 항상 첫 화면이 열려요')}${bxTg('boxTitle', '파일 이름 대신 제목 보기', '제목이 없는 곡은 파일 이름으로 보여요')}</div>
-    <div class="h">폰에서 추가한 폴더</div><div class="card">${bx.mine.map(m => `<div class="r">${FOLD}<p><b class="one">${esc(m.n)}</b><span class="one">${esc(m.p)}</span></p><button class="lk" data-bdrop="${esc(m.n)}">빼기</button></div>`).join('')}<button class="r" data-bact="add"><p><b class="ac">폴더 추가</b></p></button></div></div>`; };
+    <div class="h">폰에서 추가한 폴더</div><div class="card">${bx.mine.map(m => `<div class="r">${FOLD}<p><b class="one">${esc(m.n)}</b><span class="one">${esc(m.p)}</span>${I.boxHide !== false && m.h === false ? '<span class="wn">기본 폴더라서 숨길 수 없어요. 안에 있는 폴더만 숨겨요</span>' : ''}</p><button class="lk" data-bdrop="${esc(m.n)}">빼기</button></div>`).join('')}<button class="r" data-bact="add"><p><b class="ac">폴더 추가</b></p></button></div>
+    <div class="card gp"><button class="r" data-bhide><p><b>다른 앱에서 숨기기</b><span>추가한 폴더가 갤러리나 다른 음악 앱에 보이지 않게 해요. 파일은 그대로 있어요</span></p><span class="tg${I.boxHide !== false ? ' on' : ''}"></span></button></div></div>`; };
+async function bxHide(){ const on = info().boxHide === false; try{ await run('boxHide', on ? '1' : '0'); infoNow = null; bx.mine = await run('boxDirs'); }catch(e){ return toast(e.message, 4000); } const y = scrollY; render(); scrollTo(0, y); if (bx.mine.length) toast(on ? '다른 앱에서 숨겼어요. 사라지는 데 조금 걸릴 수 있어요' : '다른 앱에 다시 보여요', 3000); }
 const bxTg = (k, t, sub) => `<button class="r" data-bpref="${k}"><p><b>${t}</b><span>${sub}</span></p><span class="tg${pref(k, false) ? ' on' : ''}"></span></button>`;
 async function bxDrop(n){
   try{ await run('boxDrop', n); }catch(e){ return toast(e.message, 4000); }
@@ -2426,7 +2428,7 @@ async function bxPlay(p){
 }
 $('#view').parentElement.addEventListener('click', async e => {
   if (longFired || !e.target.closest('#view')) return;
-  if (here().v === 'boxset'){ const x = e.target.closest('[data-bpref],[data-bdrop],[data-bact]')?.dataset; if (!x) return; if (x.bdrop) return bxDrop(x.bdrop); if (x.bact === 'add') return okFiles() && go({v: 'dirs', m: 'box', p: '', from: bx.name + ' 설정'}); setPref(x.bpref, !pref(x.bpref, false)); const y = scrollY; render(); return scrollTo(0, y); }
+  if (here().v === 'boxset'){ const x = e.target.closest('[data-bpref],[data-bdrop],[data-bact],[data-bhide]')?.dataset; if (!x) return; if (x.bhide != null) return bxHide(); if (x.bdrop) return bxDrop(x.bdrop); if (x.bact === 'add') return okFiles() && go({v: 'dirs', m: 'box', p: '', from: bx.name + ' 설정'}); setPref(x.bpref, !pref(x.bpref, false)); const y = scrollY; render(); return scrollTo(0, y); }
   if (here().v !== 'box') return; const b = s => e.target.closest(s), g = b('[data-bget]'), d = b('[data-bdir]'), p = b('[data-bplay]'), v = b('[data-bvid]'), i = b('[data-bimg]'), t = b('[data-bhere]'), a = b('[data-bact]')?.dataset.bact;
   if (g){ const f = bx.d.files.find(f => f.p === g.dataset.bget); return f && bxKeep([f], bxName(f.p)); }
   if (d) return go({v: 'box', path: d.dataset.bdir}); if (p) return bxPlay(p.dataset.bplay);
