@@ -6,6 +6,7 @@ const SA = window.SA;
 
 /* ---------- icons ---------- */
 const P = {
+  lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7"/>',
   homeK: '<path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><circle cx="12" cy="12.4" r="1.7"/><path d="M12 14.1v2.9"/>',
   home: '<path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/>',
   film: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9 5 3-5 3z"/>',
@@ -1044,7 +1045,7 @@ function notesHtml(I){
   const one = (x, tag) => `<div class="ptn"><h4>빌드 ${x.n}<span>${+x.d.slice(5, 7)}월 ${+x.d.slice(8)}일</span>${tag ? `<em>${tag}</em>` : ''}</h4><ul>${x.l.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>`;
   return `<div class="h">패치노트</div>${fresh.length ? `<div class="card ptw">${fresh.map(x => one(x, '새 버전')).join('')}</div>` : ''}<div class="card${fresh.length ? ' gp' : ''}">${list.map(x => one(x, x.n === I.version ? '지금 버전' : '')).join('')}${list.length < old.length ? '<button class="r" data-act="notesAll"><p><b class="ac">지난 내역 모두 보기</b></p></button>' : ''}</div>`;
 }
-VIEWS.setp = v => backLink('설정') + headBig(setName(v.p)) + `<div class="set">${SETV[v.p](info())}</div>`;
+VIEWS.setp = v => backLink('설정') + headBig(setName(v.p), v.p === 'app' ? `<button class="ico lkb${pref('boxKey', false) ? ' on' : ''}" data-act="lock" aria-pressed="${pref('boxKey', false)}" aria-label="자물쇠">${ic('lock')}</button>` : '') + `<div class="set">${SETV[v.p](info())}</div>`;
 function whenText(t){ const d = new Date(t), now = new Date(); const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return dayKey(d) === dayKey(now) ? '오늘 ' + hm : `${d.getMonth() + 1}월 ${d.getDate()}일 ${hm}`; }
 
 /* ---------- Poweramp sync ---------- */
@@ -2156,6 +2157,7 @@ const ACTS = {
   hitchClear: () => { closeSheet(); run('hitchClear').then(() => render()).catch(() => {}); },
   storagePerm: () => run('storagePerm'),
   notifPerm: () => run('notifPerm').then(() => setTimeout(render, 1500)),
+  lock: () => { const on = !pref('boxKey', false), b = $('#view .lkb'); setPref('boxKey', on); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); },
   notesAll: () => { notesAll = true; const y = scrollY; render(); scrollTo(0, y); },
   update: async () => {
     if (upd){ updBusy = '받는 중…'; render();
@@ -2371,7 +2373,7 @@ window.SA_resume = async () => {
   while (!calm() || pz || sb) await new Promise(r => setTimeout(r, 300)); render();
 };
 
-/* ---------- 서랍: the PC's folder Music\_서랍 and the folders added there or on the phone ("폰:name"), shown like a file explorer. Holding 홈 for a moment and flicking it upwards opens it ----------
+/* ---------- 서랍: the PC's folder Music\_서랍 and the folders added there or on the phone ("폰:name"), shown like a file explorer. Sliding 홈 upwards opens it while the lock in 앱 정보 is lit ----------
    Its songs play in place of everything else (Player.java): nothing is counted or kept, and leaving it stops them. */
 const BXP = '_서랍/', BXS = [['f', '파일 이름'], ['n', '트랙 번호'], ['t', '제목'], ['ar', '아티스트'], ['d', '길이'], ['m', '바뀐 날짜'], ['s', '크기']];
 const bx = {d: null, from: '', why: '', here: new Map(), s: null, at: 0, name: '비밀', rep: pref('boxRep', 'off'), drag: null, busy: false, own: [], mine: []};
@@ -2381,11 +2383,11 @@ function bxOpen(){
   if (npOpen) closeNp(); closeLy(); if (!$('#sheet').hidden) closeSheet();
   if (tab === 'home'){ if (p) stacks.home.push(root); go(v); } else { stacks.home.length = 1; if (p) stacks.home.push(root); stacks.home.push(v); goTab('home'); } bxLoad();
 }
-{ const b = $('#tabs [data-tab=home]'); let g = null; const HOLD = 800, UP = 34, lift = (y, ms) => { const i = b.querySelector('svg'); i.style.transition = ms ? `transform ${ms}ms cubic-bezier(.2,.8,.3,1)` : ''; i.style.transform = y ? `translateY(${y}px)` : ''; };
-  const end = () => { if (!g) return; clearTimeout(g.t); if (g.held) lift(0, 220); g = null; };
-  b.addEventListener('pointerdown', e => { if (!e.isPrimary || dig || moving) return; const h = g = {x: e.clientX, y: e.clientY, held: false}; b.setPointerCapture(e.pointerId); h.t = setTimeout(() => { if (g !== h || bxIn()) return; h.held = true; h.y = h.ly ?? h.y; navigator.vibrate?.(10); lift(-3, 140); }, HOLD); });
-  b.addEventListener('pointermove', e => { if (!g) return; g.ly = e.clientY; const up = g.y - e.clientY; if (!g.held){ if (Math.hypot(e.clientX - g.x, up) > 16) end(); return; }
-    if (up > UP){ end(); bxHush = performance.now() + 700; navigator.vibrate?.(14); bxOpen(); } else lift(-3 - Math.max(0, up) * .35); });
+{ const b = $('#tabs [data-tab=home]'); let g = null; const UP = 34, lift = (y, ms) => { const i = b.querySelector('svg'); i.style.transition = ms ? `transform ${ms}ms cubic-bezier(.2,.8,.3,1)` : ''; i.style.transform = y ? `translateY(${y}px)` : ''; };
+  const end = () => { if (!g) return; if (g.up) lift(0, 220); g = null; };
+  b.addEventListener('pointerdown', e => { if (!e.isPrimary || dig || moving || bxIn() || !pref('boxKey', false)) return; g = {x: e.clientX, y: e.clientY, up: 0}; b.setPointerCapture(e.pointerId); });
+  b.addEventListener('pointermove', e => { if (!g) return; const up = g.y - e.clientY; if (Math.abs(e.clientX - g.x) > 24 && Math.abs(e.clientX - g.x) > up) return end();
+    if (up > UP){ end(); bxHush = performance.now() + 700; navigator.vibrate?.(10); bxOpen(); } else if (up > 4 || g.up){ g.up = Math.max(1, up); lift(-g.up * .4); } });
   for (const t of ['pointerup', 'pointercancel']) b.addEventListener(t, end); }
 const bxDir = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', bxName = p => p.slice(p.lastIndexOf('/') + 1).replace(/^폰:/, ''), bxOwn = p => p.startsWith('폰:'), bxIn = () => ['box', 'boxset'].includes(here().v) || here().v === 'dirs' && here().m === 'box', bxMB = b => b >= 1e9 ? (b / 1e9).toFixed(1) + 'GB' : Math.max(1, Math.round(b / 1e6)) + 'MB';
 const bxHas = f => bx.here.has(f.p) && (!f.s || bx.here.get(f.p) === f.s), bxKind = p => /\.(flac|mp3|m4a|aac|wav|ogg|opus|alac|aiff?|wma)$/i.test(p) ? 'a' : /\.(jpe?g|jfif|png|webp|gif|bmp|avif)$/i.test(p) ? 'i' : 'v';
@@ -2408,7 +2410,9 @@ function bxSort(l){ const by = pref('boxBy', 'f'), up = pref('boxUp', false), nu
   return [...l].sort((a, b) => ((num ? num(a) - num(b) : tx ? bxCmp.compare(tx(a), tx(b)) : 0) || bxCmp.compare(bxName(a.p), bxName(b.p))) * (up ? -1 : 1)); }
 const bxOnly = () => pref('boxHere', false), bxAll = () => bxOnly() ? bx.d.files.filter(bxHas) : bx.d.files, bxUnder = p => bxAll().filter(f => !p || f.p.startsWith(p + '/'));
 const bxSum = l => { const n = k => l.filter(f => f.k === k).length; return [n('a') && n('a') + '곡', n('v') && `동영상 ${n('v')}개`, n('i') && `이미지 ${n('i')}장`].filter(Boolean).join(' · ') || '비어 있음'; };
-function bxAt(path){ const all = bxAll(), s = bxSort(all.filter(f => bxDir(f.p) === path)); return {dirs: bx.d.dirs.filter(d => bxDir(d) === path && (!bxOnly() || bxOwn(d) || all.some(f => f.p.startsWith(d + '/')))).sort((a, b) => bxCmp.compare(bxName(a), bxName(b))), a: s.filter(f => f.k === 'a'), v: s.filter(f => f.k === 'v'), i: s.filter(f => f.k === 'i')}; }
+// a folder of the phone that was added and holds nothing but folders is passed over: they show in its place
+const bxOver = p => bxOwn(p) && !bxDir(p) && !bx.own.some(f => bxDir(f.p) === p) && bx.d.dirs.some(d => bxDir(d) === p);
+function bxAt(path){ const all = bxAll(), s = bxSort(all.filter(f => bxDir(f.p) === path)), over = path ? [] : bx.d.dirs.filter(bxOver); return {dirs: bx.d.dirs.filter(d => (bxDir(d) === path && !over.includes(d) || over.includes(bxDir(d))) && (!bxOnly() || bxOwn(d) || all.some(f => f.p.startsWith(d + '/')))).sort((a, b) => bxCmp.compare(bxName(a), bxName(b))), a: s.filter(f => f.k === 'a'), v: s.filter(f => f.k === 'v'), i: s.filter(f => f.k === 'i')}; }
 const bxPic = f => `<img src="/boximg?s=1&p=${encodeURIComponent(f.p)}&m=${f.m}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`;
 const bxOut = f => bx.from === 'cache' && !bxHas(f) ? ' away' : '', bxBtn = f => bxOwn(f.p) ? '' : `<button class="mo" data-bget="${esc(f.p)}" aria-label="${bxHas(f) ? '폰에 있음, 눌러서 지우기' : '폰에 받기'}">${bxHas(f) ? have : ic('save')}</button>`;
 // the picture that stands for a folder: its cover file, else the nearest picture inside, a video, or the picture within a song that is on the phone
@@ -2422,7 +2426,7 @@ function bxFace(p){
 const bxCv = p => { const f = bxFace(p); return `<span class="cv bxcv">${ic('folder')}${f ? bxPic(f) : ''}</span>`; };
 function bxItem(p){
   const l = bxUnder(p), on = l.filter(bxHas).length, own = bxOwn(p), len = l.reduce((n, f) => n + (f.k === 'a' && f.d || 0), 0), gone = bx.d.added?.some(m => m.n === p && !m.ok);
-  return {key: 'b:' + p, attr: `data-bdir="${esc(p)}"`, cv: bxCv(p), t: bxName(p), s: gone ? 'PC에서 폴더를 찾지 못했어요' : (own && !bxDir(p) ? '폰 · ' : '') + bxSum(l) + (!own && on && on < l.length ? ` · ${on}개 폰에 있음` : ''), m: len ? fmt(len) : '', dir: true,
+  return {key: 'b:' + p, attr: `data-bdir="${esc(p)}"`, cv: bxCv(p), t: bxName(p), s: gone ? 'PC에서 폴더를 찾지 못했어요' : (own && (!bxDir(p) || bxOver(bxDir(p))) ? '폰 · ' : '') + bxSum(l) + (!own && on && on < l.length ? ` · ${on}개 폰에 있음` : ''), m: len ? fmt(len) : '', dir: true,
     cl: !own && l.length && !on && bx.from !== 'cache' ? CLOUD : '', cls: bx.from === 'cache' && l.length && !on ? ' away' : ''};
 }
 const CLOUD = `<i class="cl" role="img" aria-label="폰에 없음">${ic('cloud')}</i>`;
@@ -2439,7 +2443,7 @@ function bxMenu(p, el){
   s.onclick = e => { if (!e.target.closest('[data-s]')) return; closeSheet(); setTimeout(() => bxKeep([f], bxName(p))); };
 }
 VIEWS.box = v => {
-  const top = bx.name, path = v.path || '', d = bx.d, titled = pref('boxTitle', false); if (pref('boxLastP', '') !== path) setPref('boxLastP', path); let h = path ? backLink(bxDir(path) ? bxName(bxDir(path)) : top) : '';
+  const top = bx.name, path = v.path || '', d = bx.d, titled = pref('boxTitle', false); if (pref('boxLastP', '') !== path) setPref('boxLastP', path); let h = path ? backLink(bxDir(path) && !(d && bxOver(bxDir(path))) ? bxName(bxDir(path)) : top) : '';
   if (!d) return headBig(top) + '<div class="spin"></div>';
   const x = v.shown = bxAt(path), all = bxUnder(path);
   // a folder with songs and no folders inside looks like an album
