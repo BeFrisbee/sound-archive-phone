@@ -165,9 +165,10 @@ final class Web extends WebViewClient {
 		byte[] b = null;
 		if (here.isFile()) try {
 			android.graphics.Bitmap i = Art.read(here, 300);
-			if (i == null) { android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever(); try { r.setDataSource(here.getPath()); i = r.getFrameAtTime(1000000); if (i != null && i.getWidth() > 640) i = android.graphics.Bitmap.createScaledBitmap(i, 640, Math.max(1, 640 * i.getHeight() / i.getWidth()), true); } finally { r.release(); } }
+			if (i == null) { android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever(); try { r.setDataSource(here.getPath()); if (Box.A.matcher(p).matches()) { byte[] in = r.getEmbeddedPicture(); if (in != null) i = android.graphics.BitmapFactory.decodeByteArray(in, 0, in.length); } else i = r.getFrameAtTime(1000000); if (i != null && i.getWidth() > 640) i = android.graphics.Bitmap.createScaledBitmap(i, 640, Math.max(1, 640 * i.getHeight() / i.getWidth()), true); } finally { r.release(); } }
 			if (i != null) { java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); i.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, o); b = o.toByteArray(); }
 		} catch (Exception | OutOfMemoryError ignored) {}
+		if (b == null && Box.A.matcher(p).matches()) return json(404, err("그림이 없어요"));
 		if (b == null) b = fromPc("/boxthumb?s=480&p=" + enc(p), 30000);
 		App.writeFile(f, b); return bytes(200, "image/jpeg", b, h);
 	}
