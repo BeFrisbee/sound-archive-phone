@@ -402,7 +402,7 @@ final class Web extends WebViewClient {
 			case "update": {
 				Updater.Release r = Updater.check(act);
 				act.newer = r;
-				return r == null ? "null" : new JSONObject().put("number", r.number).put("notes", r.notes).put("size", r.size).toString();
+				return r == null ? "null" : new JSONObject().put("number", r.number).put("notes", notes(r.notes)).put("size", r.size).toString();
 			}
 			case "install": {
 				Updater.Release r = act.newer;
@@ -415,6 +415,7 @@ final class Web extends WebViewClient {
 		throw new Exception("모르는 요청이에요: " + what);
 	}
 
+	static JSONArray notes(String s) { try { return new JSONArray(s); } catch (Exception e) { return new JSONArray(); } }
 	Map<String, Integer> songsIn;
 	void setPlace(String p) { App.prefs(act).edit().putString("place", p).commit(); Music.place = p; }
 	void needFiles() throws Exception { if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) throw new Exception("먼저 설정에서 「모든 파일 접근」을 허용해 주세요"); }

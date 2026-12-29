@@ -52,7 +52,8 @@ final class Updater {
 			JSONObject x = assets.getJSONObject(i);
 			if (x.getString("name").endsWith(".apk")) {
 				Release r = new Release();
-				r.number = n; r.apkUrl = x.getString("browser_download_url"); r.size = x.optLong("size"); r.notes = j.optString("body", "");
+				r.number = n; r.apkUrl = x.getString("browser_download_url"); r.size = x.optLong("size"); 
+				try { r.notes = get("https://raw.githubusercontent.com/BeFrisbee/sound-archive-phone/build-" + n + "/app/src/main/assets/web/notes.json"); } catch (Exception e) { r.notes = "[]"; }   // the update works without them
 				return r;
 			}
 		}

@@ -338,7 +338,7 @@ function goTab(t){
   if (npOpen) closeNp();
   closeLy();
   if (t === tab){ if (stacks[t].length > 1){ const view = here(); move('back', () => { stacks[t].length = 1; render(); scrollTo(0, 0); }, {view}); } else scrollTo({top: 0, behavior: 'smooth'}); if (t === 'find') $('#q')?.focus(); return; }
-  const O = Object.keys(TAB_IC), dir = O.indexOf(t) > O.indexOf(tab) ? 1 : -1; here().y = scrollY; move('tab', () => { tab = t; arrive(); paintTabs(); }, {dir});
+  const O = Object.keys(TAB_IC), dir = O.indexOf(t) > O.indexOf(tab) ? 1 : -1; here().y = scrollY; move('tab', () => { if (tab === 'home'){ const n = stacks.home.findIndex(v => v.v === 'box'); if (n > 0) stacks.home.length = n; } tab = t; arrive(); paintTabs(); }, {dir});
   if (t === 'find' && here().v === 'search' && !here().q) $('#q')?.focus();
 }
 function back(){
@@ -354,7 +354,8 @@ function back(){
   return false;
 }
 window.SA_back = back;
-$('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; if (!bxKnock(b.dataset.tab)) goTab(b.dataset.tab); });
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b || performance.now() < bxHush) return; goTab(b.dataset.tab); });
+let bxHush = 0;   // the finger that opened the hidden folders is not a tap
 const TAB_IC = {home: ['home', '홈'], lib: ['grid', '보관함'], find: ['search', '검색'], lists: ['list', '재생목록'], set: ['gear', '설정']};
 document.querySelectorAll('#tabs [data-tab]').forEach(b => { const [i, l] = TAB_IC[b.dataset.tab]; b.innerHTML = ic(i) + `<span>${l}</span>`; });
 $('#tabs').insertAdjacentHTML('afterbegin', '<i id="pill"><u></u></i>');
@@ -1033,8 +1034,16 @@ const SETV = {
     : `<div class="card"><div class="r"><p><b>마지막 동기화</b><span>${I.lastSync ? esc(whenText(I.lastSync) + ' · ' + (I.lastSyncText || '')) : '아직 한 적이 없어요'}</span></p></div>${tgRow('autoSync', '자동으로 동기화하기', '앱을 열 때와 와이파이에서 3시간마다', I.autoSync)}</div><button class="btn p w sy" data-act="syncNow"${syncBusy ? ' disabled' : ''}>${syncBusy ? '동기화하는 중…' : '지금 동기화'}</button>`),
   look: () => `<div class="h">배경</div>${ambPick()}
     <div class="h">글꼴</div><div class="card">${goRow('fontPick', '앱 글꼴', `<i style="font-family:${FONTS.find(f => f[0] === fontNow())[2]}">${FONTS.find(f => f[0] === fontNow())[1]} · 가나다 ABC あいう</i>`)}${goRow('titleFont', '곡 제목 글꼴', `${tfontNow()[1]} · 재생 화면과 가사 화면`)}</div>`,
-  app: I => `<div class="card">${goRow('update', upd ? `새 버전 ${upd.number} 설치` : '업데이트 확인', updBusy || `지금 버전 ${I.version}`)}${goRow('hitches', '재생 끊김 기록', I.hitches ? `${I.hitches}번 기록했어요` : '아직 끊긴 적이 없어요')}</div>`,
+  app: I => `<div class="card">${goRow('update', upd ? `새 버전 ${upd.number} 설치` : '업데이트 확인', updBusy || `지금 버전 ${I.version}`)}${goRow('hitches', '재생 끊김 기록', I.hitches ? `${I.hitches}번 기록했어요` : '아직 끊긴 적이 없어요')}</div>` + notesHtml(I),
 };
+// what changed: the list that came with the app, and above it what a newer version brings
+let notes = null, notesAll = false;
+function notesHtml(I){
+  if (!notes){ notes = []; fetch('/web/notes.json').then(r => r.json()).then(l => { notes = l; if (here().v === 'setp' && here().p === 'app'){ const y = scrollY; render(); scrollTo(0, y); } }).catch(() => {}); }
+  const fresh = (upd?.notes || []).filter(x => x.n > I.version), old = notes.filter(x => !fresh.some(f => f.n === x.n)), list = notesAll ? old : old.slice(0, 6); if (!fresh.length && !old.length) return '';
+  const one = (x, tag) => `<div class="ptn"><h4>빌드 ${x.n}<span>${+x.d.slice(5, 7)}월 ${+x.d.slice(8)}일</span>${tag ? `<em>${tag}</em>` : ''}</h4><ul>${x.l.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>`;
+  return `<div class="h">패치노트</div>${fresh.length ? `<div class="card ptw">${fresh.map(x => one(x, '새 버전')).join('')}</div>` : ''}<div class="card${fresh.length ? ' gp' : ''}">${list.map(x => one(x, x.n === I.version ? '지금 버전' : '')).join('')}${list.length < old.length ? '<button class="r" data-act="notesAll"><p><b class="ac">지난 내역 모두 보기</b></p></button>' : ''}</div>`;
+}
 VIEWS.setp = v => backLink('설정') + headBig(setName(v.p)) + `<div class="set">${SETV[v.p](info())}</div>`;
 function whenText(t){ const d = new Date(t), now = new Date(); const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return dayKey(d) === dayKey(now) ? '오늘 ' + hm : `${d.getMonth() + 1}월 ${d.getDate()}일 ${hm}`; }
 
@@ -2147,6 +2156,7 @@ const ACTS = {
   hitchClear: () => { closeSheet(); run('hitchClear').then(() => render()).catch(() => {}); },
   storagePerm: () => run('storagePerm'),
   notifPerm: () => run('notifPerm').then(() => setTimeout(render, 1500)),
+  notesAll: () => { notesAll = true; const y = scrollY; render(); scrollTo(0, y); },
   update: async () => {
     if (upd){ updBusy = '받는 중…'; render();
       try{ await run('install'); updBusy = '설치 화면을 확인해 주세요'; }catch(e){ updBusy = e.message; } render(); return; }
@@ -2361,12 +2371,22 @@ window.SA_resume = async () => {
   while (!calm() || pz || sb) await new Promise(r => setTimeout(r, 300)); render();
 };
 
-/* ---------- 서랍: the PC's folder Music\_서랍 and the folders added there or on the phone ("폰:name"), shown like a file explorer. Pressing 홈 five times quickly opens it ----------
+/* ---------- 서랍: the PC's folder Music\_서랍 and the folders added there or on the phone ("폰:name"), shown like a file explorer. Holding 홈 for a moment and flicking it upwards opens it ----------
    Its songs play in place of everything else (Player.java): nothing is counted or kept, and leaving it stops them. */
 const BXP = '_서랍/', BXS = [['f', '파일 이름'], ['n', '트랙 번호'], ['t', '제목'], ['ar', '아티스트'], ['d', '길이'], ['m', '바뀐 날짜'], ['s', '크기']];
 const bx = {d: null, from: '', why: '', here: new Map(), s: null, at: 0, name: '비밀', rep: pref('boxRep', 'off'), drag: null, busy: false, own: [], mine: []};
-var bxw = null, bxReady; let bxN = 0, bxNt = 0, bxEnd = 0;
-function bxKnock(t){ const now = performance.now(); bxN = t === 'home' && now - bxNt < 550 ? bxN + 1 : 1; bxNt = now; if (t !== 'home') bxN = 0; if (bxN < 5 || bxIn()) return false; bxN = 0; fxEnd(); bx.d = null; const p = pref('boxLast', false) && pref('boxLastP', ''); if (p) stacks.home.push({v: 'box', path: ''}); go({v: 'box', path: p || '', last: !!p}); bxLoad(); return true; }
+var bxw = null, bxReady; let bxEnd = 0;
+function bxOpen(){
+  if (bxIn()) return; fxEnd(); bx.d = null; const p = pref('boxLast', false) && pref('boxLastP', ''), v = {v: 'box', path: p || '', last: !!p}, root = {v: 'box', path: ''};
+  if (npOpen) closeNp(); closeLy(); if (!$('#sheet').hidden) closeSheet();
+  if (tab === 'home'){ if (p) stacks.home.push(root); go(v); } else { stacks.home.length = 1; if (p) stacks.home.push(root); stacks.home.push(v); goTab('home'); } bxLoad();
+}
+{ const b = $('#tabs [data-tab=home]'); let g = null; const HOLD = 800, UP = 34, lift = (y, ms) => { const i = b.querySelector('svg'); i.style.transition = ms ? `transform ${ms}ms cubic-bezier(.2,.8,.3,1)` : ''; i.style.transform = y ? `translateY(${y}px)` : ''; };
+  const end = () => { if (!g) return; clearTimeout(g.t); if (g.held) lift(0, 220); g = null; };
+  b.addEventListener('pointerdown', e => { if (!e.isPrimary || dig || moving) return; const h = g = {x: e.clientX, y: e.clientY, held: false}; b.setPointerCapture(e.pointerId); h.t = setTimeout(() => { if (g !== h || bxIn()) return; h.held = true; h.y = h.ly ?? h.y; navigator.vibrate?.(10); lift(-3, 140); }, HOLD); });
+  b.addEventListener('pointermove', e => { if (!g) return; g.ly = e.clientY; const up = g.y - e.clientY; if (!g.held){ if (Math.hypot(e.clientX - g.x, up) > 16) end(); return; }
+    if (up > UP){ end(); bxHush = performance.now() + 700; navigator.vibrate?.(14); bxOpen(); } else lift(-3 - Math.max(0, up) * .35); });
+  for (const t of ['pointerup', 'pointercancel']) b.addEventListener(t, end); }
 const bxDir = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', bxName = p => p.slice(p.lastIndexOf('/') + 1).replace(/^폰:/, ''), bxOwn = p => p.startsWith('폰:'), bxIn = () => ['box', 'boxset'].includes(here().v) || here().v === 'dirs' && here().m === 'box', bxMB = b => b >= 1e9 ? (b / 1e9).toFixed(1) + 'GB' : Math.max(1, Math.round(b / 1e6)) + 'MB';
 const bxHas = f => bx.here.has(f.p) && (!f.s || bx.here.get(f.p) === f.s), bxKind = p => /\.(flac|mp3|m4a|aac|wav|ogg|opus|alac|aiff?|wma)$/i.test(p) ? 'a' : /\.(jpe?g|jfif|png|webp|gif|bmp|avif)$/i.test(p) ? 'i' : 'v';
 let bxLT = 0;
