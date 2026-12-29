@@ -21,6 +21,40 @@ final class Box {
 		if (r.startsWith(MINE)) { int i = r.indexOf('/'); File d = i < 0 ? null : dir(r.substring(MINE.length(), i)); return d == null ? new File(home, "-") : new File(d, r.substring(i + 1)); }
 		return new File(home, r);
 	}
+	/* ---- covers from DLsite, found by the number of a work (RJ01234567) ---- */
+	static final java.util.regex.Pattern CODE = java.util.regex.Pattern.compile("(?i)(?:^|[^A-Za-z])((?:RJ|BJ|VJ)(?:\\d{8}|\\d{6}))(?!\\d)");
+	private static byte[] web(String url, String referer) throws Exception {
+		java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection(); c.setConnectTimeout(12000); c.setReadTimeout(20000);
+		c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"); if (referer != null) c.setRequestProperty("Referer", referer);
+		if (c.getResponseCode() != 200) throw new Exception("DLsite가 답하지 않았어요 (" + c.getResponseCode() + ")");
+		return App.readAll(c.getInputStream());
+	}
+	static JSONObject work(String id, String json) throws Exception {
+		JSONArray a; try { a = new JSONArray(json); } catch (Exception e) { throw new Exception("DLsite의 답을 읽지 못했어요. 사이트가 바뀌었을 수 있어요"); }
+		JSONObject w = a.optJSONObject(0); if (w == null || w.optString("work_name").isEmpty()) throw new Exception(id + " 작품을 찾지 못했어요. 판매가 끝났거나 번호가 다를 수 있어요");
+		String date = w.optString("regist_date"), u = w.optJSONObject("image_main") == null ? "" : w.optJSONObject("image_main").optString("url"); if (u.startsWith("//")) u = "https:" + u;
+		if (!u.matches("https://([a-z0-9-]+\\.)*dlsite\\.(jp|com)/.*")) u = "";
+		return new JSONObject().put("id", id).put("title", w.optString("work_name")).put("maker", w.optString("maker_name")).put("date", date.length() > 10 ? date.substring(0, 10) : date).put("url", u);
+	}
+	static JSONObject find(String text) throws Exception {
+		java.util.regex.Matcher m = CODE.matcher(text); if (!m.find()) throw new Exception("작품 번호(RJ로 시작하는 번호)나 작품 주소를 넣어 주세요");
+		String id = m.group(1).toUpperCase(Locale.ROOT); JSONObject o = work(id, new String(web("https://www.dlsite.com/maniax/api/=/product.json?workno=" + id, null), "UTF-8"));
+		if (!o.getString("url").isEmpty()) o.put("img", android.util.Base64.encodeToString(web(o.getString("url"), "https://www.dlsite.com/"), android.util.Base64.NO_WRAP));
+		return o;
+	}
+	/** Into the folder itself when it is the phone's own (an older cover.jpg is kept under another name), else beside the app's other files. */
+	static void cover(Context c, String p, byte[] b) throws Exception {
+		if (b.length < 100) throw new Exception("커버를 저장하지 못했어요");
+		if (p.startsWith(MINE)) {
+			File f = file(PRE + p + "/cover.jpg"), d = f.getParentFile(); if (d == null || !d.isDirectory()) throw new Exception("폴더를 찾지 못했어요");
+			if (f.exists()) { File k = new File(d, "이전 커버.jpg"); for (int n = 2; k.exists(); n++) k = new File(d, "이전 커버 (" + n + ").jpg"); if (!f.renameTo(k)) throw new Exception("전에 있던 커버를 옮기지 못해서 그대로 두었어요"); }
+			App.writeFile(f, b); return;
+		}
+		App.writeFile(coverFile(c, p), b); JSONObject o = covers(c).put(p, System.currentTimeMillis()); App.prefs(c).edit().putString("boxcovers", o.toString()).commit();
+	}
+	static File coverFile(Context c, String p) { return new File(new File(c.getFilesDir(), "boxcover"), App.hash(p) + ".jpg"); }
+	static JSONObject covers(Context c) { try { return new JSONObject(App.prefs(c).getString("boxcovers", "{}")); } catch (Exception e) { return new JSONObject(); } }
+
 	/* the phone's own folders: [name, path from the shared storage] */
 	static final String MINE = "폰:";
 	static volatile List<String[]> dirs = new ArrayList<>();

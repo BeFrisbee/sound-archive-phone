@@ -72,6 +72,7 @@ final class Web extends WebViewClient {
 			if (p.equals("/cover")) return small(u.getQueryParameter("k"), u.getQueryParameter("v"), u.getQueryParameter("s"), "1".equals(u.getQueryParameter("b")));
 			if (p.equals("/pc/box")) return pc("/box", new File(act.getFilesDir(), "box.json"));
 			if (p.equals("/boxkept")) { File f = new File(act.getFilesDir(), "box.json"); return f.isFile() ? bytes(200, "application/json", App.readFile(f), null) : json(404, err("아직 없어요")); }
+			if (p.equals("/boxcover")) { File f = Box.coverFile(act, u.getQueryParameter("p")); return f.isFile() ? bytes(200, "image/jpeg", App.readFile(f), null) : json(404, err("커버가 없어요")); }
 			if (p.equals("/boximg")) return boxImage(u.getQueryParameter("p"), u.getQueryParameter("m"), "1".equals(u.getQueryParameter("s")));
 			if (p.equals("/pc/wave")) return wave(u.getQueryParameter("k"));
 		} catch (Exception e) { return json(500, err(Net.why(e))); }
@@ -370,6 +371,9 @@ final class Web extends WebViewClient {
 			case "boxLocal": return Box.local(act).toString();
 			case "boxDirs": { JSONArray a = new JSONArray(); for (String[] d : Box.dirs) a.put(new JSONObject().put("n", d[0]).put("p", d[1]).put("h", Box.hidden(d[1]))); return a.toString(); }
 			case "boxAdd": needFiles(); return JSONObject.quote(Box.add(act, arg));
+			case "dlFind": return Box.find(arg).toString();
+			case "boxCovers": return Box.covers(act).toString();
+			case "boxCover": { JSONObject a = new JSONObject(arg); if (a.getString("p").startsWith(Box.MINE)) needFiles(); Box.cover(act, a.getString("p"), android.util.Base64.decode(a.getString("b"), android.util.Base64.DEFAULT)); return "true"; }
 			case "boxHide": needFiles(); App.prefs(act).edit().putBoolean("boxHide", "1".equals(arg)).commit(); Box.marks(act); return "true";
 			case "boxDrop": Box.drop(act, arg); return "true";
 			case "boxDelete": return String.valueOf(Box.delete(new JSONArray(arg)));
