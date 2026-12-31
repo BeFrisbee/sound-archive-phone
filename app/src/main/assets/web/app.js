@@ -2600,7 +2600,8 @@ bxReady = true;
   try{ const s = SA ? JSON.parse(SA.state()) : null; if (s) SA_state(s); }catch{}
   paintAmbient();
   if (SA){ try{ const I = JSON.parse(SA.info()); SA_insets(I.insetTop || 24, I.insetBottom || 16); if (!I.configured) tab = 'set'; }catch{} }
-  render();
+  // the first screen comes up softly out of the plain colour the app starts with
+  try{ render(); }finally{ document.body.classList.remove('boot'); for (const e of [$('#app'), $('#amb')]) e.animate([{opacity: 0}, {opacity: 1}], {duration: 180, easing: 'cubic-bezier(.2,.7,.3,1)'}); }
   await loadLocal();
   await loadKept();
   await loadLibrary();
