@@ -91,6 +91,16 @@ public class MainActivity extends Activity {
 
 	void insets() { if (loaded) js("window.SA_insets&&SA_insets(" + insetTop + "," + insetBottom + "," + keyboard + ")"); }
 
+	volatile boolean remote;
+	@Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+		int k = e.getKeyCode();
+		if (remote && (k == android.view.KeyEvent.KEYCODE_VOLUME_UP || k == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
+			if (e.getAction() == android.view.KeyEvent.ACTION_DOWN) js("window.SA_vol&&SA_vol(" + (k == android.view.KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1) + ")");
+			return true;
+		}
+		return super.dispatchKeyEvent(e);
+	}
+
 	void js(String code) { if (web != null) web.evaluateJavascript(code, null); }
 
 	/** Answers a request made with SA.run(id, …). */

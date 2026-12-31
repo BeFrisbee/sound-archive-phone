@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 /** Small things every part of the app shares: settings, the PC connection, a worker pool, files. */
 final class App {
 	static final ExecutorService IO = Executors.newFixedThreadPool(4);
+	static final ExecutorService REMOTE = Executors.newSingleThreadExecutor();   // the PC's player: one command after another, never behind a download
 	static final ExecutorService NET = Executors.newFixedThreadPool(6);   // covers and lyrics for the screen
 
 	static SharedPreferences prefs(Context c) { return c.getSharedPreferences("sa", Context.MODE_PRIVATE); }

@@ -245,6 +245,8 @@ final class Web extends WebViewClient {
 			App.prefs(act).edit().putString("boxJoin", how).putInt("boxXfade", Math.max(1, Math.min(12, seconds))).apply();
 			if (Player.self != null) Player.send(act, "options", null);
 		}
+		/** While the phone is a remote control its volume keys turn the PC up and down. */
+		@JavascriptInterface public void setRemote(boolean on) { act.remote = on; }
 		@JavascriptInterface public void setXfade(int seconds) {
 			App.prefs(act).edit().putInt("xfade", Math.max(0, Math.min(12, seconds))).apply();
 			if (Player.self != null) Player.send(act, "options", null);
@@ -285,7 +287,7 @@ final class Web extends WebViewClient {
 
 		/** Slow work: runs in the background and answers through SA_done(id, ok, result). */
 		@JavascriptInterface public void run(String id, String what, String arg) {
-			App.IO.execute(() -> {
+			("remote".equals(what) ? App.REMOTE : App.IO).execute(() -> {
 				try { act.done(id, true, work(what, arg)); }
 				catch (Exception e) { act.done(id, false, JSONObject.quote(Net.why(e))); }
 			});
@@ -298,6 +300,7 @@ final class Web extends WebViewClient {
 	String work(String what, String arg) throws Exception {
 		SharedPreferences p = App.prefs(act);
 		switch (what) {
+			case "remote": return App.net(act).remote(new JSONObject(arg)).toString();
 			case "hello": {
 				JSONObject j = App.net(act).get("/hello");
 				p.edit().putString("pc", j.optString("pc")).apply();

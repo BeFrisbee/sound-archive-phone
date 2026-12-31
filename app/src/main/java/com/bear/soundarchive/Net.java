@@ -40,6 +40,14 @@ final class Net {
 		return answer(c);
 	}
 
+	/** For the remote control: no long waiting. */
+	JSONObject remote(JSONObject body) throws Exception {
+		HttpURLConnection c = open("/remote", "POST"); c.setConnectTimeout(4000); c.setReadTimeout(8000);
+		byte[] b = body.toString().getBytes(StandardCharsets.UTF_8); c.setDoOutput(true); c.setFixedLengthStreamingMode(b.length); c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+		try (OutputStream o = c.getOutputStream()) { o.write(b); }
+		return answer(c);
+	}
+
 	static JSONObject answer(HttpURLConnection c) throws Exception {
 		int code = c.getResponseCode();
 		InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();

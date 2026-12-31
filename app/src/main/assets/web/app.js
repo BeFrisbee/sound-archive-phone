@@ -7,6 +7,8 @@ const SA = window.SA;
 /* ---------- icons ---------- */
 const P = {
   pic: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.7"/><path d="m4.5 17.5 4.6-4.4 3.4 3.1 3-2.7 4.3 4"/>',
+  mon: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20h6M12 16.5V20"/>',
+  spk: '<path d="M4 9.5v5h3.5L12 18.500v-13L7.500 9.500zM15.500 9a4.200 4.200 0 0 1 0 6"/>',
   lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7"/>',
   homeK: '<path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><circle cx="12" cy="12.4" r="1.7"/><path d="M12 14.1v2.9"/>',
   home: '<path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/>',
@@ -185,7 +187,7 @@ async function loadLibrary(quiet){
   while (fingers || dnd || pz || fx) await new Promise(r => setTimeout(r, 120));   // a redraw under a finger would cut the swipe short
   if (same && (was === libFrom || !was && libFrom === 'pc')){ paintStatus(); if (here().v === 'album') needTags(here().k); return; }   // nothing on the screen would change but the word at the top
   if (!quiet || lib){ const y = scrollY; render(); if (y && scrollY !== y) scrollTo(0, y); }
-  warm();
+  warm(); if (libFrom === 'pc' && !quiet) setTimeout(rmLook, 300);
 }
 // the names put in order while nothing is asked of the phone, so the first long list opens at once
 function warm(){ setTimeout(() => { if (lib && !fingers) placeAll(lib.albums.flatMap(a => [a.l ? a.t + ' 개별곡' : a.t, ...a.path])); }, 1200); }
@@ -479,6 +481,7 @@ VIEWS.home = () => {
   if (!lib) return h + noLib();
   today = lib.today && tracks.get(lib.today) || null;
   if (off) h += `<p class="note">${local.size ? `폰에 있는 ${local.size}곡을 들을 수 있어요.` : '폰에 받아 둔 곡이 없어요. PC에 연결되면 앨범을 폰에 받을 수 있어요.'}</p>`;
+  h += `<div id="rmh">${rmRowHtml()}</div>`;
   if (today){ const v = rating(today.k), done = v > 0 || isEx(today.k), left = done ? unrated().length : 0;
     h += `<div class="today${done ? ' done' : ''}${away(today)}" role="button" data-play="${esc(today.k)}" data-ctx="album" data-long="track">${cvHtml(today.a, '', 2)}<div class="tx"><small>오늘의 곡${done ? ' · 평가 완료' : ''}</small><b class="one">${esc(today.t)}</b><span class="s one">${esc([today.ar, today.a.t].filter(Boolean).join(' · '))}</span>${isEx(today.k) ? '' : starHtml(v, 's-day', 't:' + today.k)}</div><span class="pc" id="today-pp">${icf(todayOn() ? 'pause' : 'play')}</span>${left ? `<div class="tmore"><span>평가 안 한 곡 ${left.toLocaleString()}곡 남음</span><button data-dg="more">한 곡 더</button></div>` : ''}</div>`; }
   h += `<div class="qa"><button data-act="queue">${ic('queue')}<p><b>큐</b><span id="qa-n">${qaText()}</span></p></button><button data-act="tab:lists">${ic('list')}<p><b>재생목록</b><span>${lib.lists.length ? lib.lists.length + '개' : '아직 없음'}</span></p></button><button data-act="dig">${ic('dig')}<p><b>디깅</b><span>곡 대결</span></p></button></div>`;
@@ -1080,13 +1083,60 @@ function conflictSheet(){
 /* ---------- the player ---------- */
 let lastState = null, stateAt = 0, npOpen = false, npLyr = null, npLyrK = null, dataOk = false;
 // Android runs a phone function only when it gets exactly as many values as it was written for: always two here
-const cmd = (c, arg) => { if (SA) SA.cmd(c, arg == null ? '' : String(arg)); };
+/* ---------- the PC's player in the hand: while this is on, every song tapped plays on the PC, and the player, the queue and the bar show the PC's.
+   The phone's own player rests meanwhile and is found again as it was. ---------- */
+let rm = null, rmHome = null, rmOld = false;
+const RM_CMD = new Set(['toggle', 'next', 'prev', 'seek', 'shuffle', 'repeat', 'addNext', 'addEnd', 'jump', 'remove', 'move', 'clear']);
+const rmIt = it => { if (!it) return null; const t = tracks.get(it.k); return t ? {...itemOf(t), ...(it.qp != null ? {qp: it.qp} : {})} : {...it, cv: ''}; };
+function rmGot(s){
+  if (!rm) return; rm.bad = 0; if (s.q) rm.q = s.q; rm.qv = s.qv; if (!rm.volOn) rm.vol = s.vol;
+  const st = {...s, q: null, rm: true, item: rmIt(s.item), nx: rmIt(s.nx), pv: rmIt(s.pv), counted: countedSeen};
+  if (st.playing && lastState?.rm && lastState.playing && nowKey() === st.item?.k && Math.abs(st.at - posNow() * 1000) < 700) st.at = posNow() * 1000;   // the answer's way through the air is not a jump in the song
+  SA_state(st); rmVol();
+}
+async function rmSend(c, a){
+  const me = rm, n = ++me.seq;
+  if (c === 'toggle' && lastState?.item) SA_state({...lastState, at: posNow() * 1000, playing: !lastState.playing, buffering: false});
+  try{ const s = await run('remote', {c, a, qv: me.qv}); if (rm === me && n === me.seq) rmGot(s); }catch(e){ if (rm === me) toast(e.message, 3500); }
+}
+async function rmPoll(){
+  const me = rm; if (!me || me.busy || document.hidden) return; me.busy = true; const n = me.seq;
+  try{ const s = await run('remote', {qv: me.qv}); if (rm === me && n === me.seq) rmGot(s); }
+  catch(e){ if (rm === me && ++me.bad >= 2 && lastState?.item) SA_state({...lastState, at: posNow() * 1000, playing: false, buffering: false, err: 'PC와 연결이 끊겼어요'}); }
+  me.busy = false;
+}
+async function rmOn(){
+  if (rm || !SA) return; let s; try{ s = await run('remote', {}); }catch(e){ return toast(e.message, 3500); }
+  if (!s.item) return toast('PC에서 재생 중인 곡이 없어요'); if (rm) return;
+  if (lastState?.playing) SA.cmd('pause', ''); rm = {seq: 0, bad: 0, q: [], qv: null, vol: 0, since: Date.now()}; rm.t = setInterval(rmPoll, 1000); SA.setRemote(true); $('#app').classList.add('remote'); rmHome = null; npDrawn = ''; rmGot(s); rmRow(); openNp();
+}
+function rmOff(why){
+  if (!rm) return; clearInterval(rm.t); rm = null; SA.setRemote(false); $('#app').classList.remove('remote'); npDrawn = ''; if (npOpen) closeNp(); if (!$('#sheet').hidden) closeSheet();
+  let s = null; try{ s = JSON.parse(SA.state()); }catch{} lastState = null; if (s) SA_state({...s, counted: countedSeen}); if (why) toast(why, 3000); setTimeout(rmLook, 400);
+}
+// the row on the first screen: only while music plays on the PC
+const rmRowHtml = () => !rmHome || rm ? '' : `<button class="rmh" data-act="rmOn">${cvHtml(albumsByKey.get(rmHome.ak) || {k: rmHome.ak, cv: rmHome.cv}, '', 2)}<p><small>${ic('mon')}PC에서 재생 중</small><b class="one">${esc(rmHome.t)}<span>${esc(rmHome.ar)}</span></b></p><em>리모컨</em></button>`;
+function rmRow(){ const e = $('#rmh'); if (!e) return; const h = rmRowHtml(); if (e.dataset.h !== h){ e.dataset.h = h; e.innerHTML = h; } }
+async function rmLook(){
+  if (rm || rmOld || !SA || document.hidden || libFrom !== 'pc' || dig) return;
+  try{ const s = await run('remote', {qv: 'no'}); if (rm) return; rmHome = s.playing ? rmIt(s.item) : null; }catch(e){ rmHome = null; if (/없는 주소/.test(e.message)) rmOld = true; }   // an older PC app
+  rmRow();
+}
+setInterval(() => { if (here().v === 'home' && !npOpen) rmLook(); }, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) rm ? rmPoll() : rmLook(); });
+// the PC's volume: the bar in the player, and the phone's volume keys
+function rmVol(){ const i = $('#np .rmv input'); if (!i || !rm) return; if (!rm.volOn) i.value = rm.vol; i.style.setProperty('--v', i.value + '%'); $('#np .rmv span').textContent = i.value; }
+function rmSetVol(v){ if (!rm) return; rm.vol = Math.max(0, Math.min(100, v)); rm.volOn = true; rmVol(); clearTimeout(rm.vt); const me = rm; rm.vt = setTimeout(async () => { await rmSend('vol', me.vol); setTimeout(() => { me.volOn = false; }, 300); }, 70); }
+window.SA_vol = d => { if (!rm) return; rmSetVol(rm.vol + d * 4); const i = $('#np .rmv input'); if (i){ i.value = rm.vol; rmVol(); } if (!npOpen) toast(`PC 음량 ${rm.vol}`, 900); };
+document.addEventListener('input', e => { if (e.target.closest('.rmv')) rmSetVol(+e.target.value); });
+
+const cmd = (c, arg) => { if (rm && RM_CMD.has(c)) return rmSend(c, c === 'addNext' || c === 'addEnd' ? JSON.parse(arg).map(x => x.k) : arg == null ? '' : String(arg)); if (SA) SA.cmd(c, arg == null ? '' : String(arg)); };
 const nowKey = () => lastState?.item?.k || null;
 const itemOf = t => ({k: t.k, t: t.t, ar: t.ar || '', al: t.a.l ? '' : t.a.t, ak: t.a.k, cv: t.a.cv || '', d: t.dur || 0});
-function queueNow(){ try{ return SA ? JSON.parse(SA.queue()) : {items: [], pos: -1}; }catch{ return {items: [], pos: -1}; } }
+function queueNow(){ if (rm) return {items: rm.q.map(rmIt), pos: lastState?.pos ?? -1}; try{ return SA ? JSON.parse(SA.queue()) : {items: [], pos: -1}; }catch{ return {items: [], pos: -1}; } }
 
 async function okToStream(list){
-  if (!SA || dataOk) return true;
+  if (!SA || dataOk || rm) return true;
   const I = info(); if (!I.metered || !I.warnData) return true;
   if (list.every(t => local.has(t.k))) return true;
   return new Promise(res => {
@@ -1103,6 +1153,7 @@ async function playList(list, start = 0, shuffle){
   if (!list.length) return;
   if (!(await okToStream(list.slice(start, start + 3)))) return;
   if (!SA){ toast('폰 앱 안에서만 재생돼요'); return; }
+  if (rm) return rmSend('start', {keys: list.map(t => t.k), at: start, shuffle: shuffle ?? null});
   if (shuffle != null) cmd('shuffle', shuffle ? '1' : '0');
   SA.play(JSON.stringify(list.map(itemOf)), start, 0);
 }
@@ -1125,6 +1176,10 @@ function shuffled(list){ const a = [...list]; for (let i = a.length - 1; i > 0; 
 
 window.SA_state = s => {
   if (bxState(s)) return;
+  if (rm && !s.rm){   // the phone's own player speaks
+    if (s.counted !== countedSeen){ countedSeen = s.counted; if (s.counted && lib) applyOp({t: 'play', k: s.counted, day: dayKey()}); }
+    if (!s.playing || Date.now() - rm.since < 2000) return; rmOff();   // started from the notification or the headphones: then it is the phone's turn
+  }
   const prevK = nowKey(), prevQv = lastState?.qv;
   lastState = s; stateAt = performance.now();
   if (dig){ dgPaint(); if (s.counted !== countedSeen){ countedSeen = s.counted; if (s.counted && lib) applyOp({t: 'play', k: s.counted, day: dayKey()}); } return; }   // a match lies over everything else
@@ -1153,7 +1208,7 @@ function paintMini(){
   const a = albumsByKey.get(it.ak);
   const src = coverUrl(a || {k: it.ak, cv: it.cv});
   if ($('#mini-cv').dataset.src !== src){ $('#mini-cv').dataset.src = src; $('#mini-cv').innerHTML = `<img src="${src}" alt="" onerror="this.remove()">`; }
-  $('#mini-t').textContent = it.t; $('#mini-s').textContent = s.err || (s.buffering ? '불러오는 중…' : [it.ar, it.al].filter(Boolean).join(' · ')); $('#mini-s').classList.toggle('bad', !!s.err);
+  $('#mini-t').textContent = it.t; $('#mini-s').textContent = s.err || (s.buffering ? '불러오는 중…' : [it.ar, it.al].filter(Boolean).join(' · ')); $('#mini-s').classList.toggle('bad', !!s.err); if (rm && !s.err && !s.buffering) $('#mini-s').innerHTML = ic('mon') + 'PC에서 재생 중';
   setIcon($('#mini-pp'), s.playing || s.buffering ? 'pause' : 'play');
 }
 // every frame only while the player or the lyrics are open; otherwise just the thin line of the mini player, a few times a second
@@ -1217,7 +1272,7 @@ let npDrawn = '';
 function paintNp(){
   const s = lastState, it = s?.item; if (!it){ closeNp(); return; }
   const a = playAlbumOf(it), on = !!(s.playing || s.buffering);
-  const drawn = [it.k, it.t, coverUrl(a), ambNow() !== 'off', lib?.ver].join('|');
+  const drawn = [it.k, it.t, coverUrl(a), ambNow() !== 'off', lib?.ver, !!rm].join('|');
   if (npDrawn !== drawn){ npDrawn = drawn;   // drawn once for each song, so opening it again costs nothing
     if (!$('#np .bg')) $('#np').innerHTML = '<div class="bg"></div><div class="fr"></div>';
     paintBack($('#np .bg'), a); const old = cvGo?.k === it.k ? cvGo.stage : null, oldK = $('#np .fr').dataset.k; if (!old) slideOff();
@@ -1225,10 +1280,11 @@ function paintNp(){
       <h2 class="one">${esc(it.t)}</h2><button class="su one" data-act="npAlbum">${esc([it.ar, it.al].filter(Boolean).join(' · '))}</button>
       <div class="ir"><div>${isEx(it.k) ? '' : starHtml(rating(it.k), 's-np', 't:' + it.k)}</div><button data-act="repeat" class="rep" aria-label="반복">${ic('repeat')}<i></i></button><button data-act="shuffle" class="sh" aria-label="셔플">${ic('shuffle')}</button></div>
       <div class="err" id="np-err"></div>
+      ${rm ? `<label class="rmv">${ic('spk')}<input type="range" min="0" max="100" value="${rm.vol}" aria-label="PC 음량"><span></span></label>` : ''}
       <div class="wave"><canvas></canvas><div class="cap"><i class="cb"></i><span class="at">0:00</span><button class="pp" data-act="toggle" aria-label="재생 / 일시정지"></button><span class="du">0:00</span></div></div>
       <small class="ou one"></small>
       <div class="bt"><button data-act="queue" aria-label="큐">${ic('queue')}</button><button data-act="npList" aria-label="재생목록에 넣기">${ic('listadd')}</button><button data-act="npAlbum" aria-label="앨범 보기">${ic('album')}</button><button data-act="npMenu" aria-label="곡 메뉴">${ic('more')}</button></div>`;
-    wvKey = ''; $('#np .fr').dataset.k = it.k;
+    wvKey = ''; $('#np .fr').dataset.k = it.k; rmVol();
     if (cvSwipe && !cvSwipe.c.isConnected){ cvSwipe.c = $('#np-stage .cv'); cvSwipe.d = 0; cvSwipe.nb = null; }   // under a finger that is already on its way again
     if (old) slideKeep(old);   // its cover is still sliding in: that goes on over the new one
     if (npP > .5 && oldK && oldK !== it.k && !calmly.matches) for (const x of [$('#np h2'), $('#np .su')]) x.animate([{transform: 'translate3d(0,10px,0)', opacity: 0}, {transform: 'none', opacity: 1}], {duration: 300, delay: 40, easing: OUT, fill: 'backwards'});
@@ -1251,7 +1307,7 @@ function quality(it){
 }
 function paintOut(){
   const it = lastState?.item, el = $('#np .ou'); if (!it || !el) return; let o = {}; try{ o = JSON.parse(SA.out()); }catch{}
-  const html = lastState.buffering ? '불러오는 중…' : ic(o.t === 'bt' ? 'bt' : o.t === 'wire' ? 'ear' : 'phone') + `<span class="one">${esc([o.t === 'bt' || o.t === 'wire' ? o.n || '이어폰' : '폰 스피커', quality(it)].filter(Boolean).join(' · '))}</span>`;
+  const html = rm ? `<span class="rmc">${ic('mon')}${lastState.playing ? 'PC에서 재생 중' : 'PC 리모컨'}</span><button data-act="rmOff">끄기</button>` : lastState.buffering ? '불러오는 중…' : ic(o.t === 'bt' ? 'bt' : o.t === 'wire' ? 'ear' : 'phone') + `<span class="one">${esc([o.t === 'bt' || o.t === 'wire' ? o.n || '이어폰' : '폰 스피커', quality(it)].filter(Boolean).join(' · '))}</span>`;
   if (el.dataset.h !== html){ el.dataset.h = html; el.innerHTML = html; }
 }
 
@@ -1326,7 +1382,7 @@ $('#np').addEventListener('pointermove', e => { const s = cvSwipe; if (!s || !e.
 // pulling the player down closes it; pulling the mini player up opens it: both follow the finger
 let npPull = null;
 // on the way up a finger may still land beside it: that counts too
-document.addEventListener('pointerdown', e => { if (npOpen && $('#sheet').hidden && e.isPrimary && !e.target.closest('.stars.live,#sheet,#sheet-bg')) npPull = {x: e.clientX, y: e.clientY, t: performance.now(), on: false, dy: 0}; });
+document.addEventListener('pointerdown', e => { if (npOpen && $('#sheet').hidden && e.isPrimary && !e.target.closest('.rmv,.stars.live,#sheet,#sheet-bg')) npPull = {x: e.clientX, y: e.clientY, t: performance.now(), on: false, dy: 0}; });
 document.addEventListener('pointermove', e => {
   const n = npPull; if (!n || !e.isPrimary) return; const dx = e.clientX - n.x, dy = e.clientY - n.y;
   if (!n.on){ if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) || dy < -14){ npPull = null; return; } if (dy < 10 || dy < Math.abs(dx)) return; n.on = true; n.y += 10; cvSwipe = null; clearTimeout(cvHold); longFired = true; npStop(); n.p = npP; }
@@ -1709,6 +1765,7 @@ function dgFolder(path){
 // ---- the contest ----
 async function digStart(){
   if (dig || !lib) return; if (!SA) return toast('폰 앱 안에서만 재생돼요');
+  rmOff('리모컨을 껐어요. 디깅은 폰에서 재생돼요');
   let d;
   if (dgSet.kind === 'tour'){
     const pool = dgPool(dgSet.scope), n = dgSize(pool.length); if (!n) return toast('곡이 부족해요');
@@ -2158,6 +2215,7 @@ const ACTS = {
   hitchClear: () => { closeSheet(); run('hitchClear').then(() => render()).catch(() => {}); },
   storagePerm: () => run('storagePerm'),
   notifPerm: () => run('notifPerm').then(() => setTimeout(render, 1500)),
+  rmOn: () => rmOn(), rmOff: () => rmOff('리모컨을 껐어요. 이제 폰에서 재생돼요'),
   lock: () => { const on = !pref('boxKey', false), b = $('#view .lkb'); setPref('boxKey', on); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); },
   notesAll: () => { notesAll = true; const y = scrollY; render(); scrollTo(0, y); },
   update: async () => {
@@ -2369,7 +2427,7 @@ async function beat(){
 }
 setInterval(beat, 25000);
 window.SA_resume = async () => {
-  render(); beat(); if (lib && libFrom === 'pc' && Date.now() - (lib.loadedAt || 0) > 10 * 60 * 1000) loadLibrary(true);
+  render(); beat(); rmOld = false; if (lib && libFrom === 'pc' && Date.now() - (lib.loadedAt || 0) > 10 * 60 * 1000) loadLibrary(true);
   const was = localRaw.join('\n'); await loadLocal(); if (localRaw.join('\n') === was) return;   // nothing new on the phone: the screen stays as it is
   while (!calm() || pz || sb) await new Promise(r => setTimeout(r, 300)); render();
 };
@@ -2511,7 +2569,7 @@ const bxAsk = f => bxHas(f) ? Promise.resolve(true) : bx.from === 'cache' ? (toa
 async function bxPlay(p){
   if (bx.s?.item?.k === BXP + p) return cmd('toggle');
   const l = here().shown.a.filter(f => bx.from !== 'cache' || bxHas(f)), f = here().shown.a.find(f => f.p === p); if (!f || !(await bxAsk(f))) return;
-  setPref('boxAt', here().path); cmd('box', JSON.stringify({items: l.map(f => ({k: BXP + f.p, t: pref('boxTitle', false) && f.t || bxName(f.p), ar: f.ar || '', al: '', ak: '', cv: '', d: f.d || 0, sub: [!pref('boxTitle', false) && f.t && !bxName(f.p).includes(f.t) ? f.t : '', f.ar].filter(Boolean).join(' · ')})), index: l.indexOf(f), repeat: bx.rep}));
+  rmOff('리모컨을 껐어요. 여기서는 폰에서 재생돼요'); setPref('boxAt', here().path); cmd('box', JSON.stringify({items: l.map(f => ({k: BXP + f.p, t: pref('boxTitle', false) && f.t || bxName(f.p), ar: f.ar || '', al: '', ak: '', cv: '', d: f.d || 0, sub: [!pref('boxTitle', false) && f.t && !bxName(f.p).includes(f.t) ? f.t : '', f.ar].filter(Boolean).join(' · ')})), index: l.indexOf(f), repeat: bx.rep}));
 }
 $('#view').parentElement.addEventListener('click', async e => {
   if (longFired || !e.target.closest('#view')) return;
