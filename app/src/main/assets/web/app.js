@@ -127,6 +127,8 @@ const nodeCover = n => { const a = allAlbums(n).find(x => !x.l) || allAlbums(n)[
 const rating = k => lib?.rt[k] || 0;
 const albumRating = k => lib?.ra[k] || 0;
 const isEx = k => exSet.has(k);
+// karaoke tracks and short versions the PC leaves out of what is suggested (its settings, 추천 곡)
+let rxOf = null, rxSet = new Set(); const isOut = k => { if (rxOf !== lib?.rx){ rxOf = lib?.rx; rxSet = new Set(rxOf || []); } return rxSet.has(k); };
 let exSet = new Set();
 
 let pendingOps = [];
@@ -1641,14 +1643,14 @@ let dig = null;   // the contest that is open: {kind, stage: match | win | resul
 const dgSet = {kind: pref('digKind', 'tour'), size: pref('digSize', 16), scope: 'all', path: null, noEx: pref('digNoEx', true), star: 0};
 const dgOff = () => libFrom === 'cache', dgCan = k => tracks.has(k) && (!dgOff() || local.has(k));   // without the PC only what is on the phone can play
 const dgStar = v => '★' + (Number.isInteger(v) ? v : v.toFixed(1)), roundName = n => n === 2 ? '결승' : n === 4 ? '준결승' : n + '강';
-const unrated = () => { const out = []; for (const k of tracks.keys()) if (!rating(k) && !isEx(k) && dgCan(k)) out.push(k); return out; };
+const unrated = () => { const out = []; for (const k of tracks.keys()) if (!rating(k) && !isEx(k) && !isOut(k) && dgCan(k)) out.push(k); return out; };
 function digMore(){
   const pool = unrated().filter(k => k !== today?.k && k !== nowKey()); if (!pool.length) return toast('평가 안 한 곡이 더 없어요');
   const t = tracks.get(pool[Math.floor(Math.random() * pool.length)]), l = songsOf(t.a); playList(l, Math.max(0, l.indexOf(t)));
 }
 function dgPool(scope){
   if (!lib) return []; const n = scope === 'folder' && dgSet.path && nodeAt(dgSet.path), l = n ? allAlbums(n).flatMap(a => a.tracks) : [...tracks.values()];
-  return l.filter(t => (scope !== 'phone' || local.has(t.k)) && dgCan(t.k) && !(dgSet.noEx && isEx(t.k))).map(t => t.k);
+  return l.filter(t => (scope !== 'phone' || local.has(t.k)) && dgCan(t.k) && !isOut(t.k) && !(dgSet.noEx && isEx(t.k))).map(t => t.k);
 }
 // the stars that at least two songs share, each in the order of the ranking
 function tieGroups(all){ const m = new Map(); for (const k of ratedKeys(false)){ if (!all && !dgCan(k)) continue; const v = lib.rt[k]; if (!m.has(v)) m.set(v, []); m.get(v).push(k); } return m; }
